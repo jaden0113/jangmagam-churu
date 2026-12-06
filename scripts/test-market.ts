@@ -1,0 +1,422 @@
+// 실행: node scripts/test-market.ts  (Node 22.18+/24 의 타입 제거 실행)
+import assert from "node:assert/strict";
+import { atr, bollinger, computeIndicators, pivots, rsi, sma } from "../src/lib/market/indicators.ts";
+import type { Bar } from "../src/lib/market/indicators.ts";
+import { buildPlan } from "../src/lib/market/strategy.ts";
+
+assert.equal(sma([1, 2, 3, 4, 5], 5), 3);
+assert.equal(sma([1, 2], 5), null);
+// 계속 오르기만 하면 RSI 100, 계속 내리면 0
+assert.equal(rsi(Array.from({ length: 30 }, (_, i) => i + 1)), 100);
+assert.equal(rsi(Array.from({ length: 30 }, (_, i) => 30 - i)), 0);
+// 교과서 예제(Wilder 14일) 근처 값
+const wilder = [44.34, 44.09, 44.15, 43.61, 44.33, 44.83, 45.1, 45.42, 45.84, 46.08, 45.89, 46.03, 45.61, 46.28, 46.28];
+assert.ok(Math.abs((rsi(wilder, 14) ?? 0) - 70.46) < 0.6);
+const bb = bollinger([10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]);
+assert.deepEqual(bb, { mid: 10, upper: 10, lower: 10 });
+const piv = pivots(110, 90, 100);
+assert.equal(piv.pivot, 100);
+assert.equal(piv.r1, 110);
+assert.equal(piv.s1, 90);
+assert.equal(piv.r2, 120);
+
+function series(n: number, f: (i: number) => number, vol = 1000): Bar[] {
+  return Array.from({ length: n }, (_, i) => {
+    const c = f(i);
+    return { t: i * 86400, o: c, h: c * 1.01, l: c * 0.99, c, v: vol };
+  });
+}
+const up = series(80, (i) => 100 + i * 0.5 + (i % 3 === 0 ? -1.5 : 0.8));
+const ind = computeIndicators(up, null, false);
+assert.ok(ind && ind.ma5 && ind.ma20 && ind.ma60 && ind.rsi14 !== null && ind.atr14);
+assert.ok(ind.ma20 > ind.ma60);
+assert.ok(atr(up, 14)! > 0);
+
+// 오늘 봉이 있을 때 전일 고저가 피벗에 쓰인다
+const withToday = series(80, (i) => 100 + i);
+const t = computeIndicators(withToday, 200, true)!;
+assert.equal(t.prevHigh, withToday[78].h);
+assert.equal(t.price, 200);
+assert.ok(t.volRatio !== null && Math.abs(t.volRatio - 1) < 1e-9);
+
+// 강한 상승 + 과열이면 매수가 아니다
+const hot = computeIndicators(series(80, (i) => 100 * 1.02 ** i), null, false)!;
+const hotPlan = buildPlan(hot, null);
+assert.notEqual(hotPlan.action, "buy");
+// 보유 종목이 -8% 이하이면 손절 검토
+const drop = computeIndicators(series(80, (i) => 200 - i * 1.2), null, false)!;
+const stopPlan = buildPlan(drop, { qty: 1, avgPrice: drop.price / 0.85 });
+assert.equal(stopPlan.action, "stop");
+// 완만한 상승 눌림은 손익비 계산이 일관된다
+const calm = computeIndicators(series(80, (i) => 100 + i * 0.3 + Math.sin(i / 3) * 2), null, false)!;
+const plan = buildPlan(calm, null);
+if (plan.rr !== null && plan.entry && plan.stop && plan.target) {
+  const avg = (plan.entry[0] + plan.entry[1]) / 2;
+  assert.ok(Math.abs((plan.target - avg) / (avg - plan.stop) - plan.rr) < 0.15);
+}
+// 매수 신호가 실제로 나올 수 있어야 한다(손익비 구조가 항상 1.5 미만이면 규칙이 죽은 것)
+let seed = 12345;
+const rand = () => {
+  // mulberry32: 같은 숫자열을 항상 만든다
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+let buys = 0;
+for (let k = 0; k < 4000; k += 1) {
+  let c = 50000;
+  const bars = Array.from({ length: 120 }, (_, i) => {
+    c *= 1 + 0.001 + (rand() - 0.5) * 0.03;
+    return { t: i, o: c, h: c * 1.012, l: c * 0.988, c, v: 1000 };
+  });
+  const p = buildPlan(computeIndicators(bars, null, false)!, null);
+  if (p.action === "buy") {
+    buys += 1;
+    assert.ok(p.rr !== null && p.rr >= 1.2 && p.stop! < p.entry![0] && p.target! > p.entry![1]);
+  }
+}
+assert.ok(buys > 0, "분할매수 신호가 한 번도 나오지 않음");
+console.log("market tests ok", buys);
+
+// ---- 휴장일 · 장 상태 ----
+import { krHoliday, nextKrTradingDay, usEarlyClose, usHoliday } from "../src/lib/market/calendar.ts";
+import { krSession, usSession } from "../src/lib/market/session.ts";
+
+assert.equal(krHoliday("2026-12-25"), "성탄절");
+assert.equal(krHoliday("2026-12-31"), "연말 휴장");
+assert.equal(krHoliday("2026-11-28"), "주말");
+assert.equal(krHoliday("2026-11-30"), null);
+assert.equal(nextKrTradingDay("2026-02-13"), "2026-02-19"); // 설 연휴(2/16~18) 건너뜀
+assert.equal(nextKrTradingDay("2026-12-30"), "2027-01-04");
+assert.equal(krHoliday("2027-05-03"), null); // 공지 전 불확실한 날짜는 거래일로 둠
+assert.equal(usHoliday("2026-11-26"), "추수감사절");
+assert.equal(usEarlyClose("2026-11-27"), "추수감사절 다음날");
+
+// 2026-12-25(금) 오전 10시(KST) = 성탄절 휴장
+const xmas = krSession(new Date("2026-12-25T01:00:00Z"));
+assert.equal(xmas.state, "holiday");
+assert.equal(xmas.label, "휴장(성탄절)");
+assert.equal(xmas.open, false);
+assert.match(xmas.detail, /12\/28\(월\)/);
+// 평일 정상 거래일 10시(KST)는 정규장
+assert.equal(krSession(new Date("2026-11-30T01:00:00Z")).state, "regular");
+// 주말
+assert.equal(krSession(new Date("2026-11-28T01:00:00Z")).state, "weekend");
+// 설날 연휴 중
+assert.equal(krSession(new Date("2026-02-17T01:00:00Z")).label, "휴장(설날)");
+// 미국 추수감사절(2026-11-26 목) 현지 정오 = 휴장
+const thx = usSession(new Date("2026-11-26T17:00:00Z"));
+assert.equal(thx.state, "holiday");
+assert.equal(thx.label, "휴장(추수감사절)");
+// 조기 폐장일(11/27) 현지 14:00(ET=19:00Z)은 이미 마감 후, 12:00(17:00Z)은 정규장
+assert.equal(usSession(new Date("2026-11-27T17:00:00Z")).state, "regular");
+assert.equal(usSession(new Date("2026-11-27T19:00:00Z")).state, "after_close");
+// 일반 거래일 14:00(ET)은 정규장
+assert.equal(usSession(new Date("2026-11-30T19:00:00Z")).state, "regular");
+console.log("calendar/session ok");
+
+// ── 푸시 알림 규칙 ───────────────────────────────────────────────────────────
+import { cardNotices, filterNew, releaseNotices, DEFAULT_PREFS } from "../src/lib/push/rules.ts";
+import type { CardLike, EventLike } from "../src/lib/push/rules.ts";
+
+const days = { kr: "2026-12-01", us: "2026-11-30" };
+const baseCard: CardLike = {
+  symbol: "005930.KS", name: "삼성전자", currency: "KRW", price: 80000, changePct: 0.5, live: true, stale: false,
+  held: null, watch: null, plan: { action: "watch" },
+};
+assert.equal(cardNotices([baseCard], days, DEFAULT_PREFS).length, 0);
+const hit: CardLike = { ...baseCard, watch: { targetBuy: 81000, targetSell: null, hit: "buy" } };
+const hitN = cardNotices([hit], days, DEFAULT_PREFS);
+assert.equal(hitN.length, 1);
+assert.equal(hitN[0].category, "target");
+// 장이 닫혔거나(휴장 포함) 시세가 오래되면 아무것도 보내지 않는다
+assert.equal(cardNotices([{ ...hit, live: false }], days, DEFAULT_PREFS).length, 0);
+assert.equal(cardNotices([{ ...hit, stale: true }], days, DEFAULT_PREFS).length, 0);
+// 설정으로 끄면 보내지 않는다
+assert.equal(cardNotices([hit], days, { ...DEFAULT_PREFS, target: false }).length, 0);
+// 손절: 평균단가 -8% 이하
+const stopN = cardNotices([{ ...baseCard, held: { pnlPct: -9 } }], days, DEFAULT_PREFS);
+assert.ok(stopN.some((n) => n.category === "stop"));
+assert.equal(cardNotices([{ ...baseCard, held: { pnlPct: -3 } }], days, DEFAULT_PREFS).some((n) => n.category === "stop"), false);
+// 급등락 단계: 같은 날 키가 안정적이어야 중복 발송이 막힌다
+const move1 = cardNotices([{ ...baseCard, held: { pnlPct: 1 }, changePct: 5.4 }], days, DEFAULT_PREFS);
+const move2 = cardNotices([{ ...baseCard, held: { pnlPct: 1 }, changePct: 5.9 }], days, DEFAULT_PREFS);
+assert.ok(move1.length >= 1);
+assert.deepEqual(move1.map((n) => n.key), move2.map((n) => n.key));
+const sent = Object.fromEntries(move1.map((n) => [n.key, Date.now()]));
+assert.equal(filterNew(move2, sent).length, 0);
+assert.equal(filterNew(move2, {}).length, move2.length);
+
+const ev = (releaseMs: number, status = "upcoming", name = "미국 고용보고서"): EventLike => ({ id: "x", name, releaseMs, status, releaseEt: "2026-12-04T08:30:00-05:00", metrics: [] });
+const T0 = Date.parse("2026-12-04T13:00:00Z"); // 22:00 KST
+const noHoliday = () => false;
+assert.equal(releaseNotices([ev(T0 + 25 * 60_000)], T0, DEFAULT_PREFS, noHoliday).length, 1);
+assert.equal(releaseNotices([ev(T0 + 45 * 60_000)], T0, DEFAULT_PREFS, noHoliday).length, 0, "30분보다 먼저 보내지 않는다");
+assert.equal(releaseNotices([ev(T0 - 60_000)], T0, DEFAULT_PREFS, noHoliday).length, 0, "이미 지난 발표");
+assert.equal(releaseNotices([ev(T0 + 25 * 60_000, "released")], T0, DEFAULT_PREFS, noHoliday).length, 0);
+assert.equal(releaseNotices([ev(T0 + 25 * 60_000)], T0, DEFAULT_PREFS, () => true).length, 0, "미국 휴장일");
+assert.equal(releaseNotices([ev(T0 + 25 * 60_000)], T0, { ...DEFAULT_PREFS, release: false }, noHoliday).length, 0);
+// 새벽 발표(04:00 KST = 19:00Z 전날)는 night=false 일 때 숨긴다
+const dawn = Date.parse("2026-12-10T19:00:00Z"); // 12/11 04:00 KST
+assert.equal(releaseNotices([ev(dawn, "upcoming", "FOMC")], dawn - 20 * 60_000, DEFAULT_PREFS, noHoliday).length, 1);
+assert.equal(releaseNotices([ev(dawn, "upcoming", "FOMC")], dawn - 20 * 60_000, { ...DEFAULT_PREFS, night: false }, noHoliday).length, 0);
+console.log("push rules ok");
+
+// ── 신호 채점 ────────────────────────────────────────────────────────────────
+import { scoreOne, shouldLog, summarize } from "../src/lib/signals/score.ts";
+import type { SignalRecord } from "../src/lib/signals/score.ts";
+
+const bars = [
+  { day: "2026-11-23", c: 100 }, { day: "2026-11-24", c: 102 }, { day: "2026-11-25", c: 101 },
+  { day: "2026-11-26", c: 104 }, { day: "2026-11-27", c: 103 }, { day: "2026-11-30", c: 99 },
+];
+const rec = (act: SignalRecord["act"], day = "2026-11-23", price = 100): SignalRecord => ({
+  t: `${day}T01:00:00Z`, sym: "AAA", name: "에이", mkt: "KR", day, act, label: act, price, cur: "KRW", held: false, score: 0, atrPct: 2, entry: null, target: null, stop: null,
+});
+const today = "2026-12-01";
+assert.equal(scoreOne(rec("buy"), bars, 1, today)?.hit, true); // 102 > 100
+assert.equal(scoreOne(rec("sell"), bars, 1, today)?.hit, false);
+assert.equal(scoreOne(rec("stop"), bars, 5, today)?.hit, true); // 5거래일 뒤 99 < 100
+assert.equal(scoreOne(rec("buy"), bars, 20, today), null, "미래 막대는 채점하지 않는다");
+// 아직 마감되지 않은 오늘 막대로는 채점하지 않는다
+assert.equal(scoreOne(rec("buy", "2026-11-30", 99), bars, 1, "2026-11-30"), null);
+assert.equal(scoreOne(rec("watch", "2026-11-23", 101), bars, 1, today)?.hit, true); // |+0.99%| ≤ 2×√1
+const acc = summarize([rec("buy"), rec("sell")], () => bars, () => today);
+assert.equal(acc.total, 2);
+assert.equal(acc.cells.buy[1].n, 1);
+assert.equal(acc.cells.buy[1].rate, 100);
+assert.equal(acc.cells.sell[1].rate, 0);
+assert.equal(shouldLog(undefined, "buy", "2026-12-01"), true);
+assert.equal(shouldLog({ act: "buy", day: "2026-12-01" }, "buy", "2026-12-01"), false);
+assert.equal(shouldLog({ act: "buy", day: "2026-12-01" }, "sell", "2026-12-01"), true);
+assert.equal(shouldLog({ act: "buy", day: "2026-11-30" }, "buy", "2026-12-01"), true);
+console.log("signal scoring ok");
+
+// ── 2026-12-01 회귀: 한국 종목 전일 종가는 KRX 일봉 직전 봉(통합 시세 pcv 아님) ─────────
+import { priorBarClose } from "../src/lib/market/naver.ts";
+const dayBar = (ymd: string, c: number) => ({ t: Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / 1000, o: null, h: c, l: c, c, v: null });
+const samsungBars = [dayBar("2026-11-27", 179500), dayBar("2026-11-30", 191100), dayBar("2026-12-01", 194800)];
+assert.equal(priorBarClose(samsungBars, "2026-12-01"), 191100, "pcv 191,700 이 아니라 11/30 일봉 종가");
+assert.ok(Math.abs((194800 / 191100 - 1) * 100 - 1.94) < 0.005);
+const hynixBars = [dayBar("2026-11-30", 1249000), dayBar("2026-12-01", 1286000)];
+assert.ok(Math.abs((1286000 / (priorBarClose(hynixBars, "2026-12-01") as number) - 1) * 100 - 2.96) < 0.005);
+// 오늘 봉이 아직 없을 때(장 시작 직후)도 직전 거래일 봉
+assert.equal(priorBarClose(samsungBars.slice(0, 2), "2026-12-01"), 191100);
+assert.equal(priorBarClose(samsungBars.slice(0, 1), "2026-11-27"), null);
+assert.equal(priorBarClose(samsungBars, null), null);
+// 급등락 알림은 같은 changePct 를 쓴다: 3% 구간 아래면 단계 알림이 없어야 한다(잘못된 3.96% 가 아님)
+const fixedCard: CardLike = { ...baseCard, symbol: "000660.KS", name: "SK하이닉스", price: 1286000, changePct: (1286000 / 1249000 - 1) * 100, held: { pnlPct: 1 } };
+assert.equal(cardNotices([fixedCard], days, DEFAULT_PREFS).filter((n) => n.category === "move").length, 0, "+2.96% 는 3% 단계 미만");
+assert.equal(cardNotices([{ ...fixedCard, changePct: (1286000 / 1237000 - 1) * 100 }], days, DEFAULT_PREFS).filter((n) => n.category === "move").length, 1, "잘못된 기준(+3.96%)이면 알림이 나갔을 것");
+console.log("prev-close regression ok");
+
+// ── 미래 핵심 요약의 '가장 가까운 이벤트'는 카운트다운 보드(macro)와 같아야 한다 ─────────
+import { nearestEventLines } from "../src/lib/macro/summary.ts";
+const NFP = { type: "EMP", name: "미국 고용보고서", kstText: "12/4(금) 22:30" };
+const JOLTS = { type: "JOLTS", name: "미국 구인·이직(JOLTS)", kstText: "12/2(수) 00:00" };
+const studyEmp = { n: 130, upRatio: 55, mean: -0.03 };
+const studyOf = (t: string) => (t === "EMP" ? studyEmp : null);
+const lines = nearestEventLines(JOLTS, NFP, studyOf);
+assert.match(lines[0], /JOLTS/);
+assert.match(lines[0], /12\/2\(수\) 00:00/);
+assert.doesNotMatch(lines[0], /고용보고서/, "보드의 JOLTS 와 첫 줄이 어긋나면 안 된다");
+assert.match(lines[1], /통계가 있는/);
+assert.match(lines[1], /고용보고서/);
+assert.match(lines[1], /55%/);
+// 가장 가까운 발표가 통계 대상이면 한 줄(같은 이벤트가 두 번 나오지 않음)
+assert.equal(nearestEventLines(NFP, NFP, studyOf).length, 1);
+assert.match(nearestEventLines(NFP, NFP, studyOf)[0], /55%/);
+// macro 가 없으면 future.json 의 것으로 대신
+assert.match(nearestEventLines(null, NFP, studyOf)[0], /고용보고서/);
+assert.deepEqual(nearestEventLines(null, null, studyOf), []);
+console.log("future summary ok");
+
+// ── 미국 10년물 5% 돌파·이탈 알림 ─────────
+import { rateNotice } from "../src/lib/push/rules.ts";
+{
+  const P = DEFAULT_PREFS;
+  // 처음 보는 값은 상태만 기록(알림 없음) — 이미 5% 위인 채 켜도 알림이 쏟아지지 않는다
+  assert.deepEqual(rateNotice(5.054, "2026-12-01", null, P), { notice: null, next: "above" });
+  assert.deepEqual(rateNotice(4.9, "2026-12-01", null, P), { notice: null, next: "below" });
+  // 아래 → 위: 돌파
+  const up = rateNotice(5.054, "2026-12-01", "below", P);
+  assert.equal(up.next, "above");
+  assert.equal(up.notice?.category, "rates");
+  assert.match(up.notice?.title ?? "", /5% 돌파/);
+  assert.match(up.notice?.body ?? "", /5\.054%/);
+  assert.equal(up.notice?.key, "rates:us10y:up:2026-12-01");
+  // 위 → 아래: 이탈은 4.98 미만이어야 한다(5.00~4.98 사이는 이전 상태 유지 → 깜빡임 방지)
+  assert.equal(rateNotice(4.99, "2026-12-02", "above", P).notice, null);
+  assert.equal(rateNotice(4.99, "2026-12-02", "above", P).next, "above");
+  const down = rateNotice(4.97, "2026-12-02", "above", P);
+  assert.equal(down.next, "below");
+  assert.match(down.notice?.title ?? "", /아래로/);
+  // 같은 상태면 알림 없음, 값이 없으면 이전 상태 유지, 설정이 꺼져 있으면 알림만 없고 상태는 갱신
+  assert.equal(rateNotice(5.1, "2026-12-02", "above", P).notice, null);
+  assert.deepEqual(rateNotice(null, "x", "above", P), { notice: null, next: "above" });
+  const off = rateNotice(5.05, "2026-12-01", "below", { ...P, rates: false });
+  assert.equal(off.notice, null);
+  assert.equal(off.next, "above");
+  // 이미 보낸 알림은 filterNew 가 거른다
+  assert.equal(filterNew([up.notice!], { [up.notice!.key]: 1 }).length, 0);
+  assert.equal(DEFAULT_PREFS.rates, true);
+}
+console.log("rate notice ok");
+
+// v11: 원/달러는 서울 하나은행 고시 일별 계열(네이버) — 쉼표 가격 파싱, 오름차순, 직전 행 기준 등락 부호
+{
+  const { parseFxRows } = await import("../src/lib/market/naver.ts");
+  const rows = parseFxRows([
+    { localTradedAt: "2026-12-02", closePrice: "1,325.20" },
+    { localTradedAt: "2026-12-01", closePrice: "1,329.00" },
+    { localTradedAt: "2026-11-30", closePrice: "1,327.00" },
+    { localTradedAt: "bad", closePrice: "1" },
+    { localTradedAt: "2026-11-29", closePrice: "x" },
+  ]);
+  assert.deepEqual(rows.map((r) => r.day), ["2026-11-30", "2026-12-01", "2026-12-02"]);
+  assert.equal(rows[2].close, 1325.2);
+  // 12/2 전일 대비: 야후 UTC 기준이면 +, 서울 고시 직전 행(1,329.00) 기준이면 −
+  assert.ok(rows[2].close - rows[1].close < 0);
+  assert.equal(Math.round(((rows[2].close / rows[1].close - 1) * 100) * 100) / 100, -0.29);
+  assert.deepEqual(parseFxRows("nope"), []);
+}
+console.log("fx rows ok");
+
+// v12: 원/달러 오늘 값은 하나은행 현재 고시(소수점 그대로). 원 단위 반올림 후 계산(−0.38%) 금지
+{
+  const { parseFxLive, mergeFxLive, parseFxRows } = await import("../src/lib/market/naver.ts");
+  const live = parseFxLive({ exchangeInfo: { localTradedAt: "2026-12-02T14:26:00+09:00", closePrice: "1,324.60", fluctuations: "-4.40", fluctuationsRatio: "-0.33", degreeCount: 301 } });
+  assert.ok(live);
+  assert.equal(live.price, 1324.6);
+  assert.equal(live.prevClose, 1329);
+  assert.equal(live.ratio, -0.33);
+  assert.equal(live.day, "2026-12-02");
+  assert.equal(parseFxLive({ exchangeInfo: { closePrice: "x" } }), null);
+  assert.equal(parseFxLive("nope"), null);
+  const list = parseFxRows([
+    { localTradedAt: "2026-11-30", closePrice: "1,327.00" },
+    { localTradedAt: "2026-12-01", closePrice: "1,329.00" },
+    { localTradedAt: "2026-12-02", closePrice: "1,324.00" }, // 목록은 늦게 갱신돼 반올림된 값처럼 보일 수 있다
+  ]);
+  const m = mergeFxLive(list, live);
+  assert.equal(m.price, 1324.6);
+  assert.equal(m.prevClose, 1329);
+  const pct = ((m.price - m.prevClose) / m.prevClose) * 100;
+  assert.equal(pct.toFixed(2), "-0.33");
+  // 원 단위로 반올림(1,325)하거나 낡은 목록 값(1,324.00)으로 계산하면 −0.30%, −0.38% 로 어긋난다 — 쓰지 않는다
+  assert.equal((((Math.round(m.price) - m.prevClose) / m.prevClose) * 100).toFixed(2), "-0.30");
+  assert.equal((((1324 - m.prevClose) / m.prevClose) * 100).toFixed(2), "-0.38");
+  // 자정 직후: 목록의 직전 행(1,325.90)과 무관하게 고시의 등락(−2.90, −0.22%)을 그대로 쓴다
+  const after = parseFxLive({ exchangeInfo: { localTradedAt: "2026-12-03T00:06:42+09:00", closePrice: "1,326.10", fluctuations: "-2.90", fluctuationsRatio: "-0.22" } });
+  const m2 = mergeFxLive(parseFxRows([{ localTradedAt: "2026-12-01", closePrice: "1,329.00" }, { localTradedAt: "2026-12-02", closePrice: "1,326.10" }]), after);
+  assert.equal(m2.price, 1326.1);
+  assert.equal(m2.prevClose, 1329);
+  assert.equal((((m2.price - m2.prevClose) / m2.prevClose) * 100).toFixed(2), "-0.22");
+  // 현재 고시를 못 받으면 목록 그대로(반올림 없이)
+  const fallback = mergeFxLive(list, null);
+  assert.equal(fallback.price, 1324);
+  assert.equal(fallback.prevClose, 1329);
+}
+console.log("fx live ok");
+
+// v13: 하나은행 고시는 영업일 단위(자정 뒤에도 같은 영업일의 고시회차가 이어짐). 목록과 현재 고시를 섞어 값이 어긋나면 안 된다
+{
+  const { parseFxLive, mergeFxLive, parseFxRows } = await import("../src/lib/market/naver.ts");
+  const { fxAction } = await import("../src/lib/fx-check.ts");
+  const row = (d: string, c: string) => ({ localTradedAt: d, closePrice: c });
+  const live = (at: string, price: string, change: string, ratio: string) => parseFxLive({ exchangeInfo: { localTradedAt: at, closePrice: price, fluctuations: change, fluctuationsRatio: ratio, degreeCount: 680 } });
+  // QA v12: 12/3 00:15 고시 1,326.70 / −2.30 / −0.17%, 목록의 12/2 행은 1,326.40 으로 늦음 → 행을 둘로 가르지 않고 12/2 행을 현재 고시로 맞춘다
+  const rows = parseFxRows([row("2026-11-30", "1,327.00"), row("2026-12-01", "1,329.00"), row("2026-12-02", "1,326.40")]);
+  const m = mergeFxLive(rows, live("2026-12-03T00:15:30+09:00", "1,326.70", "-2.30", "-0.17"));
+  assert.equal(m.rows.length, 3);
+  assert.equal(m.day, "2026-12-02");
+  assert.equal(m.price, 1326.7);
+  assert.equal(m.change, -2.3);
+  assert.equal(m.prevClose, 1329);
+  assert.equal(m.ratio, -0.17);
+  assert.equal(m.rows[2].close, 1326.7);
+  assert.equal(m.matched, true);
+  assert.equal(m.prevClose, Math.round((m.price - m.change) * 100) / 100); // 전일 = 현재값 − 등락
+  // 새 영업일이 시작되면(직전 영업일 행이 확정) 한 행 붙인다
+  const next = mergeFxLive(rows, live("2026-12-03T09:01:00+09:00", "1,327.40", "1.00", "0.08"));
+  assert.equal(next.rows.length, 4);
+  assert.equal(next.day, "2026-12-03");
+  assert.equal(next.prevClose, 1326.4);
+  assert.equal(next.change, 1);
+  // 목록이 아직 못 따라온 경우(전일이 어느 행과도 안 맞음): 마지막 행을 고시로 바꾸되 등락은 고시 그대로
+  const lag = mergeFxLive(rows, live("2026-12-03T00:15:30+09:00", "1,326.70", "-9.00", "-0.68"));
+  assert.equal(lag.matched, false);
+  assert.equal(lag.rows.length, 3);
+  assert.equal(lag.change, -9);
+  assert.equal(lag.prevClose, 1335.7);
+  // 현재 고시가 없으면 목록의 두 마지막 행(같은 계열)으로 계산
+  const none = mergeFxLive(rows, null);
+  assert.equal(none.live, false);
+  assert.equal(none.prevClose, 1329);
+  assert.equal(Math.round(none.change * 100) / 100, -2.6);
+  // 재확인 규칙
+  assert.equal(fxAction({ state: "pending" }), "wait");
+  assert.equal(fxAction({ state: "mismatch" }), "regenerate");
+  assert.equal(fxAction({ state: "ok" }), "done");
+  assert.equal(fxAction({ state: "none" }), "done");
+  assert.equal(fxAction(undefined), "wait");
+}
+console.log("fx v13 ok");
+
+// ── v15: 원/엔 급변 알림 · 설정 정리 · '이후 최저' 문구 ──
+import { jpyNotice, sanitizePrefs, JPY_PCT_CHOICES, DEFAULT_JPY_PCT } from "../src/lib/push/rules.ts";
+import { lowChip, lowText } from "../src/lib/insights/format.ts";
+{
+  // 기본값: 켜짐, 1.0%
+  assert.equal(DEFAULT_PREFS.jpy, true);
+  assert.equal(DEFAULT_PREFS.jpyPct, DEFAULT_JPY_PCT);
+  assert.equal(DEFAULT_JPY_PCT, 1.0);
+  assert.deepEqual([...JPY_PCT_CHOICES], [0.5, 0.7, 1.0, 1.5, 2.0]);
+  // 알 수 없는 키·잘못된 타입·목록 밖 임계는 버린다
+  const p = sanitizePrefs({ jpy: false, jpyPct: 0.7, evil: true, rates: "yes", night: false });
+  assert.equal(p.jpy, false);
+  assert.equal(p.jpyPct, 0.7);
+  assert.equal(p.rates, true);
+  assert.equal(p.night, false);
+  assert.equal("evil" in p, false);
+  assert.equal(sanitizePrefs({ jpyPct: 3 }).jpyPct, 1.0);
+  assert.equal(sanitizePrefs({ jpyPct: "1.5" }).jpyPct, 1.0);
+  assert.equal(sanitizePrefs({ jpyPct: 1.5 }, { ...DEFAULT_PREFS, jpyPct: 0.5 }).jpyPct, 1.5);
+  assert.equal(sanitizePrefs({}, { ...DEFAULT_PREFS, jpyPct: 0.5 }).jpyPct, 0.5);
+  assert.equal(sanitizePrefs(null).jpy, true);
+
+  const noonKst = Date.parse("2026-12-03T03:00:00Z"); // 12:00 KST
+  const nightKst = Date.parse("2026-12-03T17:30:00Z"); // 02:30 KST
+  const leg = { asOf: "2026-12-03", value: 815.2, prev: 825.25, d1: -1.22, final: false, noticeAt: "11:02" };
+  const n = jpyNotice(leg, DEFAULT_PREFS, noonKst);
+  assert.ok(n);
+  assert.equal(n.key, "jpy:2026-12-03:dn");
+  assert.equal(n.category, "jpy");
+  assert.match(n.title, /원\/엔 급락 ▼1\.22%/);
+  assert.match(n.body, /100엔당 815\.20원 · 전 영업일 825\.25원 · 하나은행 고시 11:02\(잠정\) · 기준 ±1%/);
+  // 임계 미만이면 없음 · 임계를 낮추면 생김
+  assert.equal(jpyNotice({ ...leg, d1: -0.4 }, DEFAULT_PREFS, noonKst), null);
+  assert.ok(jpyNotice({ ...leg, d1: -0.55 }, { ...DEFAULT_PREFS, jpyPct: 0.5 }, noonKst));
+  // 경계값(정확히 임계)은 알림
+  assert.ok(jpyNotice({ ...leg, d1: 1.0 }, DEFAULT_PREFS, noonKst));
+  assert.equal(jpyNotice({ ...leg, d1: 1.0 }, DEFAULT_PREFS, noonKst)?.key, "jpy:2026-12-03:up");
+  // 꺼져 있으면 없음 · 값 없음
+  assert.equal(jpyNotice(leg, { ...DEFAULT_PREFS, jpy: false }, noonKst), null);
+  assert.equal(jpyNotice(null, DEFAULT_PREFS, noonKst), null);
+  assert.equal(jpyNotice({ ...leg, d1: null }, DEFAULT_PREFS, noonKst), null);
+  // 새벽: night 꺼지면 없음, 켜지면 있음
+  assert.equal(jpyNotice(leg, { ...DEFAULT_PREFS, night: false }, nightKst), null);
+  assert.ok(jpyNotice(leg, DEFAULT_PREFS, nightKst));
+  // 같은 영업일·방향은 한 번만
+  assert.equal(filterNew([n], { [n.key]: Date.now() }).length, 0);
+
+  // '역대 최저'라는 말은 만들지 않는다
+  const since = { lowestInData: false, since: "2007-12-27", sinceClose: 823.41, years: 18.9, dataFrom: "2004-04-12" };
+  assert.equal(lowText(since), "2007.12.27 이후 최저(약 19년 만)");
+  assert.equal(lowChip(since), "2007년 12월 이후 최저");
+  assert.equal(lowText({ lowestInData: true, years: 22.6, dataFrom: "2004-04-12" }), "자료 시작(2004.04) 이후 최저");
+  assert.equal(lowText(null), null);
+  for (const t of [lowText(since), lowChip(since), lowText({ lowestInData: true, years: 1, dataFrom: "2004-04-12" })]) assert.ok(!String(t).includes("역대"));
+}
+console.log("v15 jpy ok");

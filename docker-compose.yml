@@ -1,0 +1,21 @@
+services:
+  web:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3847}
+    ports:
+      - "3847:3847"
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      PIPELINE_ROOT: /app
+      PYTHON_BIN: /opt/venv/bin/python
+      HOSTNAME: 0.0.0.0
+      PORT: "3847"
+    volumes:
+      - brief-data:/data
+    restart: unless-stopped
+
+volumes:
+  brief-data:

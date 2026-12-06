@@ -1,0 +1,22 @@
+# Never ship local state, secrets, or build output
+node_modules
+.next
+.venv
+**/.venv
+__pycache__
+*.pyc
+pipeline/.font-cache
+.env
+.env.*
+*.bak
+*.log
+*.pid
+public-url.txt
+data/public-url.txt
+data/logs
+data/portfolio
+data/briefs/.generate.lock
+tsconfig.tsbuildinfo
+next-env.d.ts
+.git
+.DS_Store
