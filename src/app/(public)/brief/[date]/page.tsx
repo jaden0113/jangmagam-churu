@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { BriefView } from "@/components/brief-view";
-import { readBrief } from "@/lib/briefs";
+import { listBriefs, newerBriefDates, readBrief } from "@/lib/briefs";
 import { isDate, siteUrl } from "@/lib/paths";
 
 export const dynamic = "force-dynamic";
@@ -41,7 +41,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function BriefPage({ params }: Props) {
   const { date } = await params;
   if (!isDate(date)) notFound();
-  const brief = await readBrief(date);
+  const [brief, all] = await Promise.all([readBrief(date), listBriefs()]);
   if (!brief) notFound();
   const jsonLd = {
     "@context": "https://schema.org",
@@ -58,7 +58,7 @@ export default async function BriefPage({ params }: Props) {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <BriefView brief={brief} />
+      <BriefView brief={brief} newerDates={newerBriefDates(brief.date, all)} />
     </>
   );
 }

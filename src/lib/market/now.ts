@@ -16,6 +16,8 @@ export type Tile = {
   change: number;
   changePct: number;
   quoteAt: string | null;
+  /** 원/달러 타일: quoteAt 이 하나은행 현재 고시 회차 시각일 때 true(화면의 다른 원/달러 값과 맞추는 데 쓴다) */
+  fxNotice?: boolean;
   stale: boolean;
   rsi: number | null;
   /** 20일선 대비 % */
@@ -169,6 +171,7 @@ export async function loadNow(opts?: { personal?: boolean }): Promise<NowPayload
       change,
       changePct: s.officialChangePct ?? (s.prevClose ? (change / s.prevClose) * 100 : 0),
       quoteAt: s.quoteAt,
+      fxNotice: s.fxNotice,
       stale: s.stale,
       rsi: ind?.rsi14 ?? null,
       vsMa20: ind && ind.ma20 ? (s.price / ind.ma20 - 1) * 100 : null,

@@ -104,7 +104,10 @@ class FxCrossTest(unittest.TestCase):
 
     def test_implied_only_same_notice(self):
         live = self.live()
-        live["jpykrw"]["ts"] = datetime(2026, 12, 4, 0, 20, tzinfo=KST)
+        live["jpykrw"]["ts"] = datetime(2026, 12, 4, 0, 6, 50, tzinfo=KST)  # 같은 회차(741)면 몇 초 차이가 나도 계산한다
+        out = fxcross.fx_cross(self.naver(), live, self.now, seed=[])
+        self.assertIsNotNone(out["implied"])
+        live["jpykrw"]["round"] = 742  # 회차가 다르면 같은 시각의 값이 아니므로 계산하지 않는다
         out = fxcross.fx_cross(self.naver(), live, self.now, seed=[])
         self.assertIsNone(out["implied"])
 
@@ -244,3 +247,23 @@ class BokTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecentLowTest(unittest.TestCase):
+    """v16: 현재 값이 저점이 아니면(저점 직후 반등) 최근 10영업일 저점으로 '이후 최저' 기준일을 다시 잡는다."""
+
+    def test_recent_low_when_bounced(self):
+        now = datetime(2026, 12, 6, 16, 10, tzinfo=KST)
+        jpy = hana_rows([("2026-11-30", 831.35), ("2026-12-01", 826.26), ("2026-12-02", 825.25), ("2026-12-03", 821.49), ("2026-12-04", 822.31)])
+        krw = hana_rows([("2026-11-30", 1327.0), ("2026-12-01", 1329.0), ("2026-12-02", 1327.5), ("2026-12-03", 1321.0), ("2026-12-04", 1321.5)])
+        ts = datetime(2026, 12, 6, 16, 4, 43, tzinfo=KST)
+        mk = lambda p, prev: {"price": p, "change": round(p - prev, 4), "ratio": round((p / prev - 1) * 100, 2), "prevClose": prev, "date": ts.date(), "ts": ts, "round": 892, "status": "OPEN"}
+        seed = [(date(2007, 11, 14), 820.75), (date(2007, 12, 27), 823.41), (date(2015, 1, 2), 900.0)]
+        out = fxcross.fx_cross({"krw": krw, "jpykrw": jpy, "usdjpy": []}, {"krw": mk(1321.5, 1321.0), "jpykrw": mk(822.31, 821.49)}, now, seed=seed)
+        j = out["jpykrw"]
+        self.assertEqual(j["asOf"], "2026-12-04")
+        self.assertIsNone(j["low"])  # 12/3(821.49)이 더 낮아 1년 안에 더 낮은 날이 있다
+        self.assertEqual(j["recentLow"]["asOf"], "2026-12-03")
+        self.assertEqual(j["recentLow"]["value"], 821.49)
+        self.assertEqual(j["recentLow"]["low"]["since"], "2007-11-14")
+        self.assertIsNotNone(out["implied"])  # 같은 회차(892)

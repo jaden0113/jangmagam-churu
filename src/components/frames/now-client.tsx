@@ -8,6 +8,7 @@ import { RULES } from "@/lib/market/strategy";
 import { fmtNum, fmtPrice, fmtSignedMoney } from "@/lib/format";
 import { Disclaimer, Move, Pill, SectionTitle } from "./ui";
 import { Spark } from "./spark";
+import { publishUsdKrw, useUsdKrw } from "@/lib/fx-store";
 
 const REFRESH_SECONDS = 90;
 
@@ -85,6 +86,17 @@ export function NowClient({ initial }: { initial: NowPayload }) {
     };
   }, [load, initial.alertCount]);
 
+  // 원/달러 타일은 하나은행 현재 고시를 공용 저장소에 올리고, 화면의 다른 원/달러(삼각 환율·매크로 표)가 더 늦은 고시면 그 값을 쓴다.
+  const sharedKrw = useUsdKrw();
+  useEffect(() => {
+    const fx = data.tiles.find((t) => t.symbol === "KRW=X");
+    if (fx?.fxNotice && fx.quoteAt) publishUsdKrw({ price: fx.price, change: fx.change, pct: fx.changePct, at: fx.quoteAt, src: "tile" });
+  }, [data.tiles]);
+  const tiles = data.tiles.map((t) => {
+    if (t.symbol !== "KRW=X" || !t.fxNotice || !t.quoteAt || !sharedKrw?.at) return t;
+    if (new Date(sharedKrw.at).getTime() <= new Date(t.quoteAt).getTime()) return t;
+    return { ...t, price: sharedKrw.price, change: sharedKrw.change, changePct: sharedKrw.pct ?? t.changePct, quoteAt: sharedKrw.at };
+  });
   const { sessions } = data;
   const high = data.alerts.filter((a) => a.level === "high");
 
@@ -125,9 +137,9 @@ export function NowClient({ initial }: { initial: NowPayload }) {
 
       <AlertsBlock alerts={data.alerts} highCount={high.length} personal={data.personal} />
 
-      <SectionTitle hint={`${data.tiles.length}개`}>지수 · 환율</SectionTitle>
+      <SectionTitle hint={`${tiles.length}개`}>지수 · 환율</SectionTitle>
       <div className="grid grid-cols-2 gap-2">
-        {data.tiles.map((t) => (
+        {tiles.map((t) => (
           <div key={t.symbol} className="rounded-2xl border border-border bg-card px-3.5 py-3">
             <p className="truncate text-[0.8125rem] font-medium text-muted-foreground">{t.name}</p>
             <p className="mt-1 text-lg font-bold tabular-nums tracking-tight">{tileValue(t)}</p>

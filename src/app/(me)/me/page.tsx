@@ -8,6 +8,7 @@ import { PageHead } from "@/components/me/page-head";
 import { InstallButton } from "@/components/install-button";
 import { RichLine } from "@/components/rich-line";
 import { latestBrief } from "@/lib/briefs";
+import { annotateFxProvisional, briefFxProvisional } from "@/lib/fx-brief";
 import { fmtKrw, fmtPct, fmtPrice, fmtSignedKrw, tone } from "@/lib/format";
 import { loadHoldings, loadWatchlist } from "@/lib/portfolio/compute";
 import { seoulToday } from "@/lib/paths";
@@ -36,6 +37,7 @@ export default async function MeHome() {
   const alerts = watch.filter((w) => w.hit);
   const quotes = brief ? BRIEF_IDS.map((id) => brief.data.quotes.find((q) => q.id === id)).filter((q) => q !== undefined) : [];
   const today = seoulToday();
+  const fxPending = brief ? briefFxProvisional(brief.data.fx, brief.date) : false;
 
   return (
     <>
@@ -159,7 +161,7 @@ export default async function MeHome() {
             <div className="mt-3 grid grid-cols-3 gap-2">
               {quotes.map((q) => (
                 <div key={q.id} className="rounded-xl bg-muted/60 px-2.5 py-2">
-                  <p className="truncate text-[11px] text-muted-foreground">{q.name}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">{q.name}{fxPending && q.id === "KRW" ? " · 잠정" : ""}</p>
                   <p className="mt-0.5 text-sm font-semibold tabular-nums">{q.closeText}</p>
                   <p className={`text-xs tabular-nums ${tone(q.changePct)}`}>{q.changePctText}</p>
                 </div>
@@ -169,7 +171,7 @@ export default async function MeHome() {
               <ul className="mt-3 space-y-2.5 text-[0.9375rem] leading-6">
                 {brief.data.summaryMarkdown.map((line, i) => (
                   <li key={i} className="relative pl-4 before:absolute before:left-0.5 before:top-[0.6em] before:size-1.5 before:rounded-full before:bg-gold">
-                    <RichLine text={line} />
+                    <RichLine text={fxPending ? annotateFxProvisional(line) : line} />
                   </li>
                 ))}
               </ul>

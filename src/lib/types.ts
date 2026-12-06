@@ -49,6 +49,8 @@ export type BriefData = {
   disclaimer: string;
   sources: string[];
   priceBasis: string;
+  /** 원/달러 하나은행 고시 확정 여부. final=false 이면 다음 영업일 행이 생기기 전 잠정값. */
+  fx?: { final: boolean; asOf?: string; round?: number | null; checkedAt?: string };
   images: BriefImage[];
   quotes: Quote[];
   series: Record<string, SeriesPoint[]>;

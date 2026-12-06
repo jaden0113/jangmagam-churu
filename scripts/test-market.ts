@@ -420,3 +420,120 @@ import { lowChip, lowText } from "../src/lib/insights/format.ts";
   for (const t of [lowText(since), lowChip(since), lowText({ lowestInData: true, years: 1, dataFrom: "2004-04-12" })]) assert.ok(!String(t).includes("역대"));
 }
 console.log("v15 jpy ok");
+
+// ── v16: 삼각 환율 실시간 계산 · 원/달러 공용 값 · 최근 저점 기준일 ──
+import { computeFxCross, hanaLeg, lowSince, parseWorldRows, worldLeg } from "../src/lib/market/fx-cross.ts";
+import { currentUsdKrw, publishUsdKrw, resetUsdKrwForTest } from "../src/lib/fx-store.ts";
+{
+  const rows = (pairs: [string, number][]) => pairs.map(([day, close]) => ({ day, close }));
+  const usd = rows([["2026-11-30", 1327.0], ["2026-12-01", 1329.0], ["2026-12-02", 1327.5], ["2026-12-03", 1321.0], ["2026-12-04", 1321.5]]);
+  const jpy = rows([["2026-11-26", 843.88], ["2026-11-27", 838.53], ["2026-11-30", 831.35], ["2026-12-01", 826.26], ["2026-12-02", 825.25], ["2026-12-03", 821.49], ["2026-12-04", 822.31]]);
+  const mk = (price: number, prevClose: number, at: string, day: string, round: number) => ({ price, change: Math.round((price - prevClose) * 1e4) / 1e4, ratio: Math.round((price / prevClose - 1) * 1e4) / 1e2, prevClose, day, at: new Date(at).toISOString(), round });
+  const seed = rows([["2004-04-12", 1074.13], ["2007-11-14", 820.75], ["2007-12-26", 822.6], ["2007-12-27", 823.41], ["2015-01-02", 900.0]]);
+  const world = parseWorldRows([
+    { localTradedAt: "2026-12-04T00:00:00+09:00", closePrice: "160.7000", openPrice: "160.9", highPrice: "161.0", lowPrice: "160.5" },
+    { localTradedAt: "2026-12-03T00:00:00+09:00", closePrice: "160.8200", openPrice: "160.8", highPrice: "161.2", lowPrice: "160.6" },
+    { localTradedAt: "2026-12-02T00:00:00+09:00", closePrice: "160.8500", openPrice: "160.84", highPrice: "161.47", lowPrice: "160.47" },
+    { localTradedAt: "2026-12-01T00:00:00+09:00", closePrice: "160.8500" },
+    { localTradedAt: "2026-11-30T00:00:00+09:00", closePrice: "159.6000" },
+    { localTradedAt: "2026-11-27T00:00:00+09:00", closePrice: "159.5500" },
+  ]);
+  // 일요일 16:04: 현재 고시는 금요일(12/4) 영업일의 회차 → 새 행을 붙이지 않고 12/4 행을 현재 고시로 바꾼다
+  const liveU = mk(1321.5, 1321.0, "2026-12-06T16:04:43+09:00", "2026-12-06", 892);
+  const liveJ = mk(822.31, 821.49, "2026-12-06T16:04:43+09:00", "2026-12-06", 892);
+  const out = computeFxCross({ usdkrw: { rows: usd, live: liveU }, jpykrw: { rows: jpy, live: liveJ }, usdjpy: world }, seed, "2026-12-06");
+  assert.equal(out.usdkrw?.asOf, "2026-12-04");
+  assert.equal(out.usdkrw?.value, 1321.5);
+  assert.equal(out.usdkrw?.final, false);
+  assert.equal(out.usdkrw?.noticeAt, "16:04");
+  assert.equal(out.jpykrw?.asOf, "2026-12-04");
+  assert.equal(out.jpykrw?.d1, 0.1);
+  assert.equal(out.usdjpy?.asOf, "2026-12-04");
+  assert.equal(out.usdjpy?.value, 160.7);
+  assert.equal(out.usdjpy?.high, 161.0);
+  assert.deepEqual(out.missing, []);
+  // 현재 822.31 은 12/3(821.49)보다 높아 1년 안에 더 낮은 날이 있다 → low 없음, 최근 저점(12/3)으로 기준일 재계산
+  assert.equal(out.jpykrw?.low, null);
+  assert.equal(out.jpykrw?.recentLow?.asOf, "2026-12-03");
+  assert.equal(out.jpykrw?.recentLow?.value, 821.49);
+  assert.equal(out.jpykrw?.recentLow?.low?.since, "2007-11-14");
+  assert.equal(Math.round(out.jpykrw?.recentLow?.low?.years ?? 0), 19);
+  // 같은 회차(892) → 재정 달러/엔 계산, 다른 회차면 없음
+  assert.equal(out.implied?.usdjpy, Math.round((1321.5 / 8.2231) * 100) / 100);
+  assert.equal(out.implied?.gapVsMarket, 0.01); // 같은 날짜(12/4)의 시장 종가 160.70 과 비교
+  const out2 = computeFxCross({ usdkrw: { rows: usd, live: liveU }, jpykrw: { rows: jpy, live: { ...liveJ, round: 893 } }, usdjpy: world }, seed, "2026-12-06");
+  assert.equal(out2.implied, null);
+  // 달러/엔 오늘 행은 확정으로 쓰지 않는다
+  assert.equal(worldLeg(world, "2026-12-04")?.asOf, "2026-12-03");
+  // 하루 전 값: 원/엔 12/3 확정 직후(12/4 행 없음)에는 12/3 이 마지막 행, 현재 고시가 있으면 잠정
+  const hl = hanaLeg(jpy.slice(0, 6), mk(822.77, 825.25, "2026-12-04T00:20:53+09:00", "2026-12-04", 749), "2026-12-04");
+  assert.equal(hl.leg?.asOf, "2026-12-03");
+  assert.equal(hl.leg?.value, 822.77);
+  assert.equal(hl.leg?.d1, -0.3);
+  assert.equal(hl.leg?.final, false);
+  assert.equal(hl.bars.length, 6);
+  // 현재 고시가 없으면: 마지막 행이 오늘 이전이면 확정
+  assert.equal(hanaLeg(jpy, null, "2026-12-07").leg?.final, true);
+  assert.equal(hanaLeg(jpy, null, "2026-12-04").leg?.final, false);
+  // '이후 최저' 기준일은 값이 바뀔 때마다 다시 계산(캐시 없음)
+  const hist = rows([["2007-12-26", 822.6], ["2007-12-27", 823.41], ["2015-01-02", 900.0], ["2026-12-01", 826.26]]);
+  assert.equal(lowSince(hist, "2026-12-02", 825.25)?.since, "2007-12-27");
+  assert.equal(lowSince(hist, "2026-12-03", 822.77)?.since, "2007-12-26");
+  assert.equal(lowSince(hist, "2026-12-03", 800)?.lowestInData, true);
+  assert.equal(lowSince([...hist, { day: "2026-06-01", close: 800 }], "2026-12-03", 822.77), null);
+
+  // 원/달러 공용 저장소: 고시 시각이 가장 늦은 값 하나만 남는다
+  resetUsdKrwForTest();
+  publishUsdKrw({ price: 1321.5, change: 0.5, pct: 0.04, at: "2026-12-06T16:04:43+09:00", src: "snapshot" });
+  publishUsdKrw({ price: 1321.9, change: 0.9, pct: 0.07, at: "2026-12-06T16:20:00+09:00", src: "tile" });
+  publishUsdKrw({ price: 1321.4, change: 0.4, pct: 0.03, at: "2026-12-06T16:10:00+09:00", src: "snapshot" }); // 더 오래된 값은 무시
+  publishUsdKrw({ price: 1000, change: 0, pct: 0, at: null, src: "x" }); // 시각 없는 값은 무시
+  publishUsdKrw({ price: Number.NaN, change: 0, pct: 0, at: "2026-12-06T16:30:00+09:00", src: "x" });
+  assert.equal(currentUsdKrw()?.price, 1321.9);
+  assert.equal(currentUsdKrw()?.src, "tile");
+  assert.equal(currentUsdKrw()?.at, new Date("2026-12-06T16:20:00+09:00").toISOString());
+  // 같은 시각이면 나중에 받은 값
+  publishUsdKrw({ price: 1321.95, change: 0.95, pct: 0.07, at: "2026-12-06T16:20:00+09:00", src: "fx" });
+  assert.equal(currentUsdKrw()?.price, 1321.95);
+}
+console.log("v16 fx ok");
+
+// ── v16.1: 브리프 원/달러 잠정 라벨 ──
+import { annotateFxProvisional, briefFxProvisional } from "../src/lib/fx-brief.ts";
+{
+  assert.equal(briefFxProvisional({ final: false }, "2026-12-04", []), true);
+  assert.equal(briefFxProvisional({ final: true }, "2026-12-04", []), false);
+  assert.equal(briefFxProvisional(undefined, "2026-12-04", []), false);
+  assert.equal(briefFxProvisional(null, "2026-12-04", []), false);
+  // 이후 날짜 브리프가 있으면 표시는 확정(12/2 의 stale final=false)
+  assert.equal(briefFxProvisional({ final: false }, "2026-12-02", ["2026-12-03", "2026-12-04"]), false);
+  assert.equal(briefFxProvisional({ final: false }, "2026-12-04", ["2026-12-03"]), true);
+
+  const body = `미국(12/3 종가) **S&P 500** ▲0.06% · **원/달러 1,322.40원** (원화 약세) · **미 10년물 5.076%**
+### 삼성전자
+
+- 종가 **190,900원** · 12/3 대비 ▼9,100원 (-4.55%)
+### SK하이닉스
+
+- 종가 **1,268,000원** · 12/3 대비 ▼64,000원 (-4.80%)
+### 원/달러 환율
+
+- 종가 **1,322.40원** · 12/3 대비 ▲1.40원 (+0.11%)
+- 이날은 **원화 약세**입니다.
+   - 근거: 원/달러 +0.11% · 기준 한국 12/4 고시
+   - 근거: 10년물 5.076% · 기준 미국 12/3 종가`;
+  const tagged = annotateFxProvisional(body);
+  assert.match(tagged, /\*\*원\/달러 1,322\.40원 · 잠정\*\*/);
+  assert.match(tagged, /### 원\/달러 환율 · 잠정/);
+  assert.match(tagged, /- 잠정 \*\*1,322\.40원\*\* · 12\/3 대비/);
+  assert.match(tagged, /근거: 원\/달러 \+0\.11% · 기준 한국 12\/4 고시 · 잠정/);
+  assert.ok(!tagged.includes("10년물 5.076% · 기준 미국 12/3 종가 · 잠정"));
+  assert.match(tagged, /### 삼성전자\n\n- 종가 \*\*190,900원\*\*/);
+  assert.match(tagged, /### SK하이닉스\n\n- 종가 \*\*1,268,000원\*\*/);
+  assert.ok(!tagged.includes("- 잠정 **190,900원**"));
+  assert.ok(!tagged.includes("- 잠정 **1,268,000원**"));
+  // 이미 있으면 다시 붙이지 않는다
+  const again = annotateFxProvisional(tagged);
+  assert.equal((again.match(/잠정/g) || []).length, (tagged.match(/잠정/g) || []).length);
+}
+console.log("v16.1 fx-brief ok");

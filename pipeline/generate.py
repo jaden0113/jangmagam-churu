@@ -879,6 +879,25 @@ def fx_side(fx: dict) -> str:
     return "환율 보합"
 
 
+def fx_pending() -> bool:
+    """원/달러가 다음 영업일 행이 생기기 전 잠정 고시인가. PRICE_SOURCE['fx'].final 을 본다."""
+    info = PRICE_SOURCE.get("fx") or {}
+    return bool(PRICE_SOURCE.get("fxNaver")) and not info.get("final", True)
+
+
+def tag_insight_fx(lines: list[str]) -> list[str]:
+    """인사이트 근거·본문에 원/달러가 있으면 '잠정'을 붙인다(고시가 아직 확정되지 않은 브리프)."""
+    if not fx_pending():
+        return lines
+    out: list[str] = []
+    for line in lines:
+        if "원/달러" in line and "잠정" not in line:
+            out.append(line.rstrip() + " · 잠정")
+        else:
+            out.append(line)
+    return out
+
+
 def build_summary(target: date, quotes: dict[str, dict]) -> list[str]:
     kospi, kosdaq = quotes["KS11"], quotes["KQ11"]
     samsung, hynix = quotes["005930"], quotes["000660"]
@@ -892,7 +911,7 @@ def build_summary(target: date, quotes: dict[str, dict]) -> list[str]:
     us_prefix = "미국 " if spx["date"] == target.isoformat() else f"미국({short_date(spx['date'])} 종가) "
     line3 = (
         f"{us_prefix}**S&P 500** {abs_pct_text(spx)}, **나스닥** {abs_pct_text(nasdaq)}, **SOX** {abs_pct_text(sox)} · "
-        f"**원/달러 {fx['closeText']}** ({fx_side(fx)}) · **미 10년물 {bond['closeText']}** {abs_pct_text(bond)}"
+        f"**원/달러 {fx['closeText']}{' · 잠정' if fx_pending() else ''}** ({fx_side(fx)}) · **미 10년물 {bond['closeText']}** {abs_pct_text(bond)}"
     )
     return [line1, line2, line3]
 
@@ -992,7 +1011,7 @@ def build_post(target: date, quotes: dict[str, dict], macro: dict, releases: dic
     parts += [
         "### 원/달러 환율",
         "",
-        f"- 종가 **{fx['closeText']}** · {short_date(fx['prevDate'])} 대비 {change_phrase(fx)}",
+        f"- {'잠정' if fx_pending() else '종가'} **{fx['closeText']}** · {short_date(fx['prevDate'])} 대비 {change_phrase(fx)}{' · 다음 영업일 고시 행이 생기면 확정' if fx_pending() else ''}",
         f"- 이날은 **{fx_side(fx)}**입니다. 환율이 오르면 원화가 달러 대비 약하다는 뜻입니다.",
         "",
         "### 미국 10년물 금리",
@@ -1009,7 +1028,7 @@ def build_post(target: date, quotes: dict[str, dict], macro: dict, releases: dic
         "",
         *checkpoint_lines(releases),
         "",
-        *(insights.insight_lines(insights_result) if insights_result is not None else []),
+        *(tag_insight_fx(insights.insight_lines(insights_result)) if insights_result is not None else []),
         "---",
         "",
         DISCLAIMER,

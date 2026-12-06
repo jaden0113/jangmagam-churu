@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Brief } from "@/lib/types";
 import { BriefArticle, OriginalCharts } from "./brief-article";
+import { briefFxProvisional } from "@/lib/fx-brief";
 
 function tone(pct: number) {
   if (pct > 0) return "text-up";
@@ -8,7 +9,7 @@ function tone(pct: number) {
   return "text-muted-foreground";
 }
 
-export function BriefView({ brief }: { brief: Brief }) {
+export function BriefView({ brief, newerDates = [] }: { brief: Brief; newerDates?: readonly string[] }) {
   // 새 형식의 글은 맨 위에 핵심 요약과 카드가 있다. 예전 글(요약 없음)에만 작은 지수 카드를 따로 보여 준다.
   const hasSummary = brief.body.includes("## 핵심 요약");
   const highlights = ["KS11", "KQ11", "005930", "000660"]
@@ -32,7 +33,7 @@ export function BriefView({ brief }: { brief: Brief }) {
         </div>
       ) : null}
       <div className="mt-6">
-        <BriefArticle brief={brief} />
+        <BriefArticle brief={brief} fxProvisional={briefFxProvisional(brief.data.fx, brief.date, newerDates)} />
       </div>
       <OriginalCharts brief={brief} />
       <p className="mt-8 text-sm leading-6 text-muted-foreground">

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BriefView } from "@/components/brief-view";
-import { listBriefs } from "@/lib/briefs";
+import { listBriefs, newerBriefDates } from "@/lib/briefs";
 import { addDays, krHoliday } from "@/lib/market/calendar";
 import { isDate, seoulToday } from "@/lib/paths";
 
@@ -70,7 +70,7 @@ export default async function PastPage({ searchParams }: { searchParams: Promise
       ) : null}
       <div className="mt-4">
         {brief ? (
-          <BriefView brief={brief} />
+          <BriefView brief={brief} newerDates={newerBriefDates(brief.date, briefs)} />
         ) : (
           <p className="text-sm leading-6 text-muted-foreground">거래일 오후 4시 30분 이후에 마감 브리핑이 올라와요.</p>
         )}

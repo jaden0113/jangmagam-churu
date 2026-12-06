@@ -18,6 +18,8 @@ export type Series = {
   stale: boolean;
   /** 원/달러: 하나은행 고시의 등락률 그대로(전일 대비 % 표시에 쓴다) */
   officialChangePct?: number | null;
+  /** 원/달러: quoteAt 이 하나은행 현재 고시 회차의 시각인가(회차가 없어 만든 대체 시각이면 false) */
+  fxNotice?: boolean;
 };
 
 type Row = { at: number; series: Series };
@@ -111,6 +113,7 @@ async function fetchFxSeries(): Promise<Series | null> {
       lastBarIsToday: isToday,
       prevClose: m.prevClose,
       officialChangePct: m.ratio,
+      fxNotice: Boolean(m.live && m.at),
       stale: false,
     };
   } catch {

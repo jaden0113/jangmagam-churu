@@ -86,6 +86,7 @@ export async function ensureCloseFinal(reason: string) {
       }
       if (!fxDone && fxAct === "done") {
         await writeFile(fxMarker, JSON.stringify({ checkedAt: new Date().toISOString(), ok: true, regenerated: false, state: first.fx?.state }), "utf8");
+        if (first.fx?.state === "ok") await markBriefFxFinal(date);
         await logScheduler(`${reason} ${date} 원/달러 고시 대조 ${first.fx?.state === "ok" ? "일치" : "해당 없음"}`);
       } else if (!fxDone && fxAct === "wait") {
         await logScheduler(`${reason} ${date} 원/달러 고시는 아직 진행 중(다음 영업일 행이 생기면 확정)이라 나중에 다시 대조합니다.`);
@@ -117,6 +118,21 @@ export async function ensureCloseFinal(reason: string) {
  * 16:30 브리프에는 그날의 외국인·기관 확정 수급이 아직 없을 수 있다(네이버 집계가 늦음). 저녁 재확인 때 '누가 샀나' 줄이 비어 있으면
  * 그 날 브리프를 한 번만 다시 만든다(백업 후). 결과는 insights-refill.json 에 남겨 반복하지 않는다.
  */
+
+/** 종가 대조가 일치해 다시 만들지 않을 때, data.json 의 fx.final 만 확정으로 고친다(값은 그대로). */
+async function markBriefFxFinal(date: string) {
+  const file = path.join(briefsRoot(), date, "data.json");
+  try {
+    const data = JSON.parse(await readFile(file, "utf8")) as { fx?: { final?: boolean; checkedAt?: string } };
+    if (!data.fx || data.fx.final !== false) return;
+    data.fx = { ...data.fx, final: true, checkedAt: new Date().toISOString() };
+    await writeFile(file, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+    await logScheduler(`${date} 원/달러 고시가 확정되어 잠정 표시를 해제합니다(값은 그대로).`);
+  } catch (error) {
+    await logScheduler(`${date} 원/달러 확정 표시를 고치지 못했습니다: ${String(error).slice(0, 120)}`);
+  }
+}
+
 async function refillInsights(date: string, reason: string) {
   const marker = path.join(briefsRoot(), date, "insights-refill.json");
   if (existsSync(marker)) return;

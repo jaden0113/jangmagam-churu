@@ -6,14 +6,14 @@ function tone(quote: Quote) {
   return "text-muted-foreground";
 }
 
-export function PriceTable({ quotes }: { quotes: Quote[] }) {
+export function PriceTable({ quotes, fxProvisional = false }: { quotes: Quote[]; fxProvisional?: boolean }) {
   return (
     <div>
       <ul className="space-y-2 md:hidden">
         {quotes.map((quote) => (
           <li key={quote.id} className="rounded-2xl border border-border bg-card px-4 py-3">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="font-medium">{quote.name}</span>
+              <span className="font-medium">{quote.name}{quote.id === "KRW" && fxProvisional ? " · 잠정" : ""}</span>
               <span className="tabular-nums">{quote.closeText}</span>
             </div>
             <p className={`mt-1 tabular-nums ${tone(quote)}`}>
@@ -40,7 +40,7 @@ export function PriceTable({ quotes }: { quotes: Quote[] }) {
           <tbody>
             {quotes.map((quote, index) => (
               <tr key={quote.id} className={index % 2 ? "bg-muted/50" : "bg-card"}>
-                <th className="px-3 py-3 text-left font-medium">{quote.name}</th>
+                <th className="px-3 py-3 text-left font-medium">{quote.name}{quote.id === "KRW" && fxProvisional ? " · 잠정" : ""}</th>
                 <td className="px-3 py-3 text-center tabular-nums">{quote.closeText}</td>
                 <td className={`px-3 py-3 text-center tabular-nums ${tone(quote)}`}>{quote.changeText}</td>
                 <td className={`px-3 py-3 text-center tabular-nums ${tone(quote)}`}>{quote.changePctText}</td>

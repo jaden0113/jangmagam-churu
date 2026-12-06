@@ -12,12 +12,17 @@ const tone = (s: number) => (s > 0 ? "text-up" : s < 0 ? "text-down" : "text-mut
 const tint = (s: number) => (s > 0 ? "bg-up/10 border-up/30" : s < 0 ? "bg-down/10 border-down/30" : "bg-card border-border");
 const mark = (s: number) => (s > 0 ? "▲" : s < 0 ? "▼" : "―");
 
-function Card({ quote, big }: { quote: Quote; big?: boolean }) {
+function Pending({ on }: { on?: boolean }) {
+  if (!on) return null;
+  return <span className="ml-1 whitespace-nowrap text-[10.5px] font-semibold text-gold">잠정</span>;
+}
+
+function Card({ quote, big, provisional }: { quote: Quote; big?: boolean; provisional?: boolean }) {
   const s = sign(quote);
   const pct = quote.changePctText.replace(/^[+-]/, "");
   return (
     <div className={`min-w-0 rounded-2xl border px-3 py-3 ${tint(s)}`}>
-      <p className="truncate text-[0.8125rem] font-medium text-muted-foreground">{SHORT[quote.id] ?? quote.name}</p>
+      <p className="truncate text-[0.8125rem] font-medium text-muted-foreground">{SHORT[quote.id] ?? quote.name}<Pending on={provisional && quote.id === "KRW"} /></p>
       <p className={`mt-1 font-bold leading-none tabular-nums tracking-tight ${tone(s)} ${big ? "text-[1.75rem]" : "text-[1.375rem]"}`}>
         <span className="mr-0.5 text-[0.7em] align-[0.08em]">{mark(s)}</span>
         {pct}
@@ -37,7 +42,7 @@ function prevNote(quotes: Quote[]) {
   return [...groups.entries()];
 }
 
-export function SnapshotCards({ quotes }: { quotes: Quote[] }) {
+export function SnapshotCards({ quotes, fxProvisional = false }: { quotes: Quote[]; fxProvisional?: boolean }) {
   const byId = new Map(quotes.map((q) => [q.id, q]));
   const pick = (ids: string[]) => ids.map((id) => byId.get(id)).filter((q): q is Quote => !!q);
   const domestic = pick(DOMESTIC);
@@ -59,7 +64,7 @@ export function SnapshotCards({ quotes }: { quotes: Quote[] }) {
         <div className="grid grid-cols-6 gap-2">
           {rest.map((q, i) => (
             <div key={q.id} className={rest.length % 3 === 2 && i >= rest.length - 2 ? "col-span-3" : "col-span-2"}>
-              <Card quote={q} />
+              <Card quote={q} provisional={fxProvisional} />
             </div>
           ))}
         </div>
@@ -95,7 +100,7 @@ export function SnapshotCards({ quotes }: { quotes: Quote[] }) {
                 const s = sign(q);
                 return (
                   <tr key={q.id} className="border-t border-border/70">
-                    <th className="sticky left-0 whitespace-nowrap bg-card px-3 py-2.5 text-left font-medium">{q.name}</th>
+                    <th className="sticky left-0 whitespace-nowrap bg-card px-3 py-2.5 text-left font-medium">{q.name}{q.id === "KRW" && fxProvisional ? <span className="ml-1 font-semibold text-gold">잠정</span> : null}</th>
                     <td className="px-3 py-2.5 text-right tabular-nums">{q.closeText}</td>
                     <td className={`px-3 py-2.5 text-right tabular-nums ${tone(s)}`}>{q.changeText}</td>
                     <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${tone(s)}`}>

@@ -26,7 +26,7 @@ function niceTicks(lo: number, hi: number, count: number) {
 const toneClass = (n: number) => (n > 0 ? "text-up" : n < 0 ? "text-down" : "text-muted-foreground");
 const arrow = (n: number) => (n > 0 ? "▲" : n < 0 ? "▼" : "―");
 
-export function QuoteChart({ quote, series }: { quote: Quote; series: SeriesPoint[] }) {
+export function QuoteChart({ quote, series, provisional = false }: { quote: Quote; series: SeriesPoint[]; provisional?: boolean }) {
   const width = 380;
   const height = 196;
   const left = 56;
@@ -79,7 +79,7 @@ export function QuoteChart({ quote, series }: { quote: Quote; series: SeriesPoin
     <figure className="rounded-2xl border border-border bg-card px-3 pb-2 pt-3">
       <figcaption className="mb-1 flex items-start justify-between gap-3">
         <div>
-          <p className="text-base font-semibold leading-tight">{quote.name}</p>
+          <p className="text-base font-semibold leading-tight">{quote.name}{provisional ? <span className="ml-1.5 text-[11px] font-semibold text-gold">잠정</span> : null}</p>
           <p className={`mt-1 text-[0.8125rem] font-semibold tabular-nums ${toneClass(monthValue)}`}>
             <span className="font-normal text-muted-foreground">한 달 </span>
             {arrow(monthValue)}

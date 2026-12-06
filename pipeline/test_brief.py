@@ -135,3 +135,56 @@ class UsSessionRuleTests(unittest.TestCase):
         at_1630 = [(date(2026, 11, 30), 1.0), (date(2026, 12, 1), 2.0)]
         next_morning = at_1630 + [(date(2026, 12, 2), 3.0)]  # 12/3 아침에 다시 만들면 12/2 완결 봉이 생겨 있다
         self.assertEqual(us_bars_for_brief(at_1630, date(2026, 12, 2)), us_bars_for_brief(next_morning, date(2026, 12, 2)))
+
+
+class FxPendingLabelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import generate as gen
+        cls.gen = gen
+
+    """v16.1: fx.final=false 인 브리프는 원/달러 옆과 인사이트 근거에 '잠정'이 붙는다."""
+
+    def tearDown(self):
+        self.gen.PRICE_SOURCE["fxNaver"] = False
+        self.gen.PRICE_SOURCE["fx"] = None
+
+    def test_pending_adds_label_final_omits_it(self):
+        self.gen.PRICE_SOURCE["fxNaver"] = True
+        self.gen.PRICE_SOURCE["fx"] = {"final": False, "asOf": "2026-12-04"}
+        self.assertTrue(self.gen.fx_pending())
+        def q(name, close, pct, kind="index", **extra):
+            return {"name": name, "kind": kind, "closeText": close, "changePct": pct, "changePctText": f"{pct:+.2f}%", **extra}
+        quotes = {
+            "KS11": q("코스피", "5,241.55", -5.01),
+            "KQ11": q("코스닥", "711.39", -5.92),
+            "005930": q("삼성전자", "190,900원", -4.55),
+            "000660": q("SK하이닉스", "1,268,000원", -4.80),
+            "KRW": q("원/달러 환율", "1,322.40원", 0.11, kind="fx", change=1.4, prevDate="2026-12-03", date="2026-12-04"),
+            "GSPC": q("S&P 500", "7,401.26", 0.06, date="2026-12-03", prevDate="2026-12-02"),
+            "IXIC": q("나스닥", "1", 0.34, date="2026-12-03"),
+            "SOX": q("SOX", "1", 3.90, date="2026-12-03"),
+            "TNX": q("미 10년물", "5.076%", 0, kind="yield", change=0, prevDate="2026-12-02", prevCloseText="5.076%"),
+        }
+        # build_summary 가 필요한 필드가 더 있을 수 있어, 요약 한 줄만 직접 조합하는 함수를 쓴다
+        line = self.gen.build_summary(__import__("datetime").date(2026, 12, 4), quotes)[2]
+        self.assertIn("원/달러 1,322.40원 · 잠정", line)
+        self.gen.PRICE_SOURCE["fx"] = {"final": True, "asOf": "2026-12-05"}
+        line2 = self.gen.build_summary(__import__("datetime").date(2026, 12, 4), quotes)[2]
+        self.assertIn("원/달러 1,322.40원", line2)
+        self.assertNotIn("잠정", line2)
+
+    def test_tag_insight_fx_only_when_pending_and_mentions_krw(self):
+        self.gen.PRICE_SOURCE["fxNaver"] = True
+        self.gen.PRICE_SOURCE["fx"] = {"final": False}
+        lines = [
+            "   - 근거: 원/달러 +0.11% · 기준 한국 12/4 고시",
+            "   - 근거: 10년물 5.076% · 기준 미국 12/3 종가",
+            "   - 근거: 원/달러 1,321.00원 · 잠정",
+        ]
+        out = self.gen.tag_insight_fx(lines)
+        self.assertTrue(out[0].endswith(" · 잠정"))
+        self.assertEqual(out[1], lines[1])
+        self.assertEqual(out[2], lines[2])
+        self.gen.PRICE_SOURCE["fx"] = {"final": True}
+        self.assertEqual(self.gen.tag_insight_fx(lines), lines)

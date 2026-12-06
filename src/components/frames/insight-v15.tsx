@@ -1,28 +1,80 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { lowChip, lowText, mmdd, type BokBlock, type FxLeg, type InsightsData, type IntradayRow } from "@/lib/insights/format";
+import { useEffect, useState, type ReactNode } from "react";
+import { publishUsdKrw, useUsdKrw } from "@/lib/fx-store";
+import { lowChip, lowText, mmdd, type BokBlock, type FxCross, type FxLeg, type InsightsData, type IntradayRow } from "@/lib/insights/format";
 import { Pill } from "./ui";
 import { Fold, Unavailable, nw, signed, tone } from "./insight-ui";
 
+export const fmtKrw = (v: number) => v.toLocaleString("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const won = (v: number) => v.toLocaleString("ko-KR", { maximumFractionDigits: 0 });
 const ymd = (iso: string) => iso.replaceAll("-", ".");
 const ym = (iso: string) => `${iso.slice(0, 4)}.${iso.slice(5, 7)}`;
 const pctCell = (v: number | null | undefined, d = 2) => (v === null || v === undefined ? <span className="text-muted-foreground/50">–</span> : <span className={`font-semibold ${tone(v)}`}>{signed(v, d)}%</span>);
 
-const hanaStamp = (l: FxLeg) => (l.final ? `${mmdd(l.asOf)} 확정` : `${mmdd(l.asOf)} 고시${l.noticeAt ? ` ${l.noticeAt}` : ""} · 잠정`);
+const kstParts = (iso: string) => {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(iso));
+  const g = (t: string) => f.find((x) => x.type === t)?.value ?? "";
+  return { day: `${g("year")}-${g("month")}-${g("day")}`, hm: `${g("hour") === "24" ? "00" : g("hour")}:${g("minute")}` };
+};
+const hhmmKst = (iso: string) => kstParts(iso).hm;
+/** 고시 기준 라벨. 영업일(asOf)과 고시를 받은 날이 다르면(주말·자정 뒤) 받은 날짜도 함께 적는다. */
+type HanaLike = Pick<FxLeg, "asOf" | "value" | "d1" | "d5" | "final" | "noticeIso">;
+export const hanaStamp = (l: HanaLike) => {
+  if (l.final) return `${mmdd(l.asOf)} 확정`;
+  if (!l.noticeIso) return `${mmdd(l.asOf)} 고시 · 잠정`;
+  const n = kstParts(l.noticeIso);
+  return `${mmdd(l.asOf)} 잠정 · ${n.day !== l.asOf ? `${mmdd(n.day)} ` : ""}${n.hm}`;
+};
+
+/** 삼각 환율 실시간: /api/fx 를 45초마다 받는다(인사이트 스냅샷은 10~60분 주기라 늦다). 받을 수 없으면 스냅샷 값을 그대로 둔다. */
+export function useLiveFx(initial: FxCross | undefined, snapshotAt: string) {
+  const [live, setLive] = useState<{ fx: FxCross; at: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const pull = async () => {
+      try {
+        const body = (await (await fetch("/api/fx", { cache: "no-store" })).json()) as { ok: boolean; serverMs: number; source: "live" | "snapshot"; fx: FxCross | null };
+        if (!alive || !body.ok || !body.fx || body.source !== "live") return;
+        setLive({ fx: body.fx, at: new Date(body.serverMs).toISOString() });
+      } catch {
+        // 오프라인이면 마지막 값을 유지
+      }
+    };
+    void pull();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") void pull();
+    }, 45_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+  const fx = live?.fx ?? initial;
+  const k = fx?.usdkrw;
+  useEffect(() => {
+    if (k && !k.final && k.noticeIso) publishUsdKrw({ price: k.value, change: k.change ?? 0, pct: k.d1, at: k.noticeIso, src: live ? "live" : "snapshot" });
+  }, [k, live]);
+  return { fx, source: live ? ("live" as const) : ("snapshot" as const), at: live?.at ?? snapshotAt };
+}
 
 // ───── 1) 삼각 환율 ─────
 export function FxTrianglePanel({ d }: { d: InsightsData }) {
-  const fx = d.fxCross;
+  const { fx, source, at } = useLiveFx(d.fxCross, d.generatedAt);
+  const shared = useUsdKrw();
   if (!fx) return null;
   const j = fx.jpykrw;
-  const k = fx.usdkrw;
+  // 원/달러는 화면 어디서든 같은 값: 공용 저장소에서 고시 시각이 가장 늦은 값을 쓴다(타일·매크로 표와 동일).
+  const k0 = fx.usdkrw;
+  const newer = Boolean(k0 && shared && !k0.final && k0.noticeIso && shared.at && new Date(shared.at).getTime() > new Date(k0.noticeIso).getTime());
+  const k: FxLeg | null = k0 && newer && shared ? { ...k0, value: shared.price, change: shared.change, d1: shared.pct, noticeIso: shared.at, noticeAt: shared.at ? hhmmKst(shared.at) : k0.noticeAt } : k0;
   const u = fx.usdjpy;
   const low = j?.low;
-  const chip = lowChip(low);
+  // 현재 값이 저점이 아니면(저점 직후 반등) 최근 10영업일 저점으로 기준일을 다시 잡는다.
+  const rl = j?.recentLow && (!low || j.recentLow.value < (j.value ?? Infinity)) ? j.recentLow : null;
+  const chip = low ? lowChip(low) : rl ? (lowChip(rl.low) ? `${mmdd(rl.asOf)} ${lowChip(rl.low)}` : null) : null;
   type Row = { label: string; unit: string; now: ReactNode; d1: ReactNode; d5: ReactNode; asOf: string; muted?: boolean };
-  const row = (label: string, unit: string, l: FxLeg | null, stamp: (x: FxLeg) => string, digits: number): Row =>
+  const row = (label: string, unit: string, l: HanaLike | null, stamp: (x: HanaLike) => string, digits: number): Row =>
     l
       ? { label, unit, now: l.value.toLocaleString("ko-KR", { minimumFractionDigits: digits, maximumFractionDigits: digits }), d1: pctCell(l.d1), d5: pctCell(l.d5), asOf: stamp(l) }
       : { label, unit, now: "확인 불가", d1: "–", d5: "–", asOf: "–", muted: true };
@@ -32,7 +84,7 @@ export function FxTrianglePanel({ d }: { d: InsightsData }) {
       title="삼각 환율 · 원/엔 · 원/달러 · 달러/엔"
       value={[
         j ? nw(<>원/엔 {j.value.toFixed(2)} <span className={`text-[0.8125rem] ${tone(j.d1 ?? 0)}`}>{j.d1 !== null ? `${signed(j.d1)}%` : ""}</span></>, "j") : nw("원/엔 –", "j"),
-        k ? nw(<span className="text-[0.8125rem]">원/달러 {k.value.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}</span>, "k") : null,
+        k ? nw(<span className="text-[0.8125rem]">원/달러 {fmtKrw(k.value)}</span>, "k") : null,
         u ? nw(<span className="text-[0.8125rem]">달러/엔 {u.value.toFixed(2)}</span>, "u") : null,
       ]}
       chip={chip ? <Pill tone="gold">{chip}</Pill> : undefined}
@@ -66,7 +118,8 @@ export function FxTrianglePanel({ d }: { d: InsightsData }) {
           <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
             {low && !low.lowestInData && low.since ? `직전에 이보다 낮았던 날: ${ymd(low.since)} ${low.sinceClose?.toFixed(2)}원. ` : ""}
             {!j.final ? "고시가 이어지는 중인 잠정값이라 다음 영업일 행이 생기면 확정돼요. " : ""}
-            {j.finalLow ? `직전 확정 ${mmdd(j.finalLow.asOf)} ${j.finalLow.value.toFixed(2)}원${lowText(j.finalLow.low) ? ` — ${lowText(j.finalLow.low)}` : ""}. ` : ""}
+            {rl ? `최근 저점 ${mmdd(rl.asOf)} ${rl.value.toFixed(2)}원${lowText(rl.low) ? ` — ${lowText(rl.low)}` : ""}. ` : ""}
+            {j.finalLow && !(rl && rl.asOf === j.finalLow.asOf) ? `직전 확정 ${mmdd(j.finalLow.asOf)} ${j.finalLow.value.toFixed(2)}원${lowText(j.finalLow.low) ? ` — ${lowText(j.finalLow.low)}` : ""}. ` : ""}
             비교 범위는 하나은행 일별 고시 {j.historyFrom ? ym(j.historyFrom) : ""} 이후 {j.historyDays?.toLocaleString("ko-KR")}영업일이에요. 그 이전 자료는 없어 &lsquo;역대&rsquo;라고 하지 않아요.
           </p>
         </div>
@@ -86,6 +139,7 @@ export function FxTrianglePanel({ d }: { d: InsightsData }) {
         </p>
       ) : null}
       <p className="text-[10.5px] leading-4 text-muted-foreground">
+        {source === "live" ? `실시간 조회 ${hhmmKst(at)}(KST) · 45초마다 갱신. ` : `실시간 조회를 아직 받지 못해 ${hhmmKst(at)}(KST)에 만든 인사이트 값이에요. `}
         원/엔·원/달러는 네이버 금융의 하나은행 고시(영업일 기준, 원/엔은 100엔당 직접 고시값), 달러/엔은 네이버 금융의 레피니티브 일별 종가(한국 날짜)예요. 달러/엔은 하루가 지난 확정 종가만 써요. 원/엔 급변 알림은 내 자산 › 알림 설정에서 켤 수 있어요.
       </p>
     </Fold>
@@ -153,7 +207,6 @@ export function WeeklyPanel({ d }: { d: InsightsData }) {
   const sp = w.sp200.available ? w.sp200 : null;
   const se = w.semis.available ? w.semis : null;
   const last = sp?.rows[sp.rows.length - 1];
-  const lastDone = sp ? [...sp.rows].reverse().find((r) => r.done) : undefined;
   const maxGap = Math.max(1, ...(sp?.rows ?? []).map((r) => Math.abs(r.gapPct)));
   const codes = se ? Object.keys(se.stats) : [];
   return (
@@ -167,7 +220,7 @@ export function WeeklyPanel({ d }: { d: InsightsData }) {
             ]
           : "자료 없음"
       }
-      chip={lastDone ? <Pill tone={lastDone.gapPct >= 0 ? "muted" : "amber"}>{lastDone.gapPct >= 0 ? "주봉 200일선 위" : "주봉 200일선 아래"}</Pill> : undefined}
+      chip={last ? <Pill tone={last.gapPct >= 0 ? "muted" : "amber"}>{`${last.done ? "주봉" : "이번 주"} 200일선 ${last.gapPct >= 0 ? "위" : "아래"}`}</Pill> : undefined}
     >
       {sp ? (
         <>
@@ -294,7 +347,7 @@ export function BokCard({ bok }: { bok: BokBlock | undefined | null }) {
   const latestCpi = cpi?.recent[cpi.recent.length - 1];
   const maxYoy = Math.max(1, ...(semi?.rows ?? []).flatMap((r) => [Math.abs(r.volumeYoy), Math.abs(r.priceYoy)]));
   return (
-    <section id="bok" className="mt-4 scroll-mt-24 rounded-2xl border border-border bg-card px-3.5 py-3" aria-label="한국은행 월간 거시">
+    <section id="bok" className="mb-6 mt-4 scroll-mt-24 rounded-2xl border border-border bg-card px-3.5 py-3" aria-label="한국은행 월간 거시">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-[0.9375rem] font-semibold">한국은행 월간 거시</h2>

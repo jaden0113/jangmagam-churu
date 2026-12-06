@@ -3,19 +3,20 @@ import type { Brief } from "@/lib/types";
 import { renderMarkdown } from "@/lib/markdown";
 import { QuoteChart } from "./quote-chart";
 import { SnapshotCards } from "./snapshot-cards";
+import { annotateFxProvisional } from "@/lib/fx-brief";
 
-function ChartSlot({ brief, file }: { brief: Brief; file: string }) {
+function ChartSlot({ brief, file, fxProvisional }: { brief: Brief; file: string; fxProvisional?: boolean }) {
   const image = brief.data.images.find((item) => item.file === file);
   const quotes = (image?.quoteIds ?? [])
     .map((id) => brief.data.quotes.find((quote) => quote.id === id))
     .filter((quote) => quote !== undefined);
   if (file === "04_daily_table.png") {
-    return <SnapshotCards quotes={brief.data.quotes} />;
+    return <SnapshotCards quotes={brief.data.quotes} fxProvisional={fxProvisional} />;
   }
   return (
     <div className="space-y-3">
       {quotes.map((quote) => (
-        <QuoteChart key={quote.id} quote={quote} series={brief.data.series[quote.id] ?? []} />
+        <QuoteChart key={quote.id} quote={quote} series={brief.data.series[quote.id] ?? []} provisional={fxProvisional && quote.id === "KRW"} />
       ))}
     </div>
   );
@@ -46,14 +47,14 @@ function TextBlock({ markdown }: { markdown: string }) {
   );
 }
 
-export function BriefArticle({ brief }: { brief: Brief }) {
+export function BriefArticle({ brief, fxProvisional = false }: { brief: Brief; fxProvisional?: boolean }) {
   const parts = brief.body.split(/\[\[IMAGE:([a-zA-Z0-9_.-]+)\]\]/g);
   return (
     <div className="space-y-7">
       {parts.map((part, index) => {
-        if (index % 2 === 1) return <ChartSlot key={`${part}-${index}`} brief={brief} file={part} />;
+        if (index % 2 === 1) return <ChartSlot key={`${part}-${index}`} brief={brief} file={part} fxProvisional={fxProvisional} />;
         if (!part.trim()) return null;
-        return <TextBlock key={index} markdown={part} />;
+        return <TextBlock key={index} markdown={fxProvisional ? annotateFxProvisional(part) : part} />;
       })}
     </div>
   );

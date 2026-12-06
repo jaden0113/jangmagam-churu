@@ -86,3 +86,8 @@ export function quoteById(brief: Brief, id: string) {
 export function kospiQuote(brief: Brief) {
   return quoteById(brief, "KS11");
 }
+
+/** 이 날짜보다 늦은, 글이 있는 브리프 날짜. 원/달러 잠정 표시를 가리는 데 쓴다. */
+export function newerBriefDates(date: string, all: { date: string }[]): string[] {
+  return all.map((b) => b.date).filter((d) => d > date);
+}

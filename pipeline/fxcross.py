@@ -155,8 +155,16 @@ def fx_cross(naver: dict, live: dict, now: datetime, seed: list[tuple[date, floa
             fd, fv = jpy_bars[-2]
             prior = merge_history(seed, [(d, v) for d, v in jpy_bars if d < fd])
             out["jpykrw"]["finalLow"] = {"asOf": fd.isoformat(), "value": fv, "low": low_since(prior, fd, fv)}
-    # 같은 고시 회차끼리의 재정 달러/엔(원/달러 ÷ 원/1엔). 두 고시의 영업일과 회차 시각이 같을 때만 계산한다.
-    if krw and jpy and krw["asOf"] == jpy["asOf"] and krw.get("noticeAt") == jpy.get("noticeAt"):
+        # 최근 10영업일(현재 제외) 중 가장 낮은 종가의 '이후 최저' — 현재 값이 저점이 아닐 때(저점 직후 반등) 기준일을 다시 잡아 보여 준다.
+        out["jpykrw"]["recentLow"] = None
+        window = [(d, v) for d, v in jpy_bars if d < date.fromisoformat(jpy["asOf"])][-10:]
+        if window:
+            rd, rv = min(window, key=lambda x: (x[1], x[0]))
+            rlow = low_since(merge_history(seed, [(d, v) for d, v in jpy_bars if d < rd]), rd, rv)
+            if rlow:
+                out["jpykrw"]["recentLow"] = {"asOf": rd.isoformat(), "value": rv, "low": rlow}
+    # 같은 고시 회차끼리의 재정 달러/엔(원/달러 ÷ 원/1엔). 두 고시의 영업일과 고시 회차 번호(degreeCount)가 같을 때만 계산한다.
+    if krw and jpy and krw["asOf"] == jpy["asOf"] and krw.get("round") is not None and krw.get("round") == jpy.get("round"):
         implied = krw["value"] / (jpy["value"] / 100)
         out["implied"] = {
             "usdjpy": r2(implied, 2),

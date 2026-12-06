@@ -94,7 +94,7 @@ export type FxLeg = {
 export type FxCross = {
   available: boolean;
   usdkrw: FxLeg | null;
-  jpykrw: (FxLeg & { low?: LowSince; historyFrom?: string | null; historyDays?: number; finalLow?: { asOf: string; value: number; low: LowSince } | null }) | null;
+  jpykrw: (Omit<FxLeg, "low" | "high" | "open"> & { low?: LowSince; historyFrom?: string | null; historyDays?: number; finalLow?: { asOf: string; value: number; low: LowSince } | null; recentLow?: { asOf: string; value: number; low: LowSince } | null }) | null;
   usdjpy: FxLeg | null;
   sources: Record<string, string>;
   missing: string[];

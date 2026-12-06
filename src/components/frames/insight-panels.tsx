@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ageMinutes, fmtEok, fmtShares, mmdd, type InsightsData, type MoveItem } from "@/lib/insights/format";
 import { Move, Pill, SectionTitle } from "./ui";
 import { Fold, Kv, Unavailable, hhmm, nw, signed, srcShort, tone } from "./insight-ui";
-import { FxTrianglePanel, SemisRetrace, WeeklyPanel } from "./insight-v15";
+import { FxTrianglePanel, SemisRetrace, WeeklyPanel, fmtKrw } from "./insight-v15";
+import { useUsdKrw } from "@/lib/fx-store";
 
 type Payload = { ok: boolean; serverMs: number; data: InsightsData | null };
 
@@ -51,6 +52,9 @@ function MacroPanel({ d }: { d: InsightsData }) {
   type Row = { label: string; now: ReactNode; d1: ReactNode; d5: ReactNode; asOf: string; muted?: boolean };
   const rows: Row[] = [];
   const mv = o?.moves ?? {};
+  // 원/달러는 화면의 다른 곳(타일·삼각 환율)과 같은 값: 공용 저장소(고시 시각이 가장 늦은 값)가 있으면 그 값을 쓴다.
+  const shared = useUsdKrw();
+  const krw = mv.krw && mv.krw.live && shared?.at ? { ...mv.krw, value: shared.price, d1: shared.pct, prev: shared.price - shared.change } : mv.krw;
   const tnxMove = mv.tnx ?? null;
   rows.push(
     u
@@ -74,10 +78,10 @@ function MacroPanel({ d }: { d: InsightsData }) {
       : { label: "10년−2년", now: "확인 불가", d1: "–", d5: "–", asOf: "같은 날짜 값 없음", muted: true },
   );
   const asset = (key: string, label: string, digits: number) => {
-    const m = mv[key];
+    const m = key === "krw" ? krw : mv[key];
     rows.push(
       m
-        ? { label, now: key === "krw" ? m.value.toLocaleString("ko-KR", { maximumFractionDigits: 2 }) : m.value.toFixed(digits), d1: move(m, "d1"), d5: move(m, "d5"), asOf: m.live ? `${mmdd(m.asOf)} 장중` : `${mmdd(m.asOf)} 종가` }
+        ? { label, now: key === "krw" ? fmtKrw(m.value) : m.value.toFixed(digits), d1: move(m, "d1"), d5: move(m, "d5"), asOf: key === "krw" && m.live ? `${mmdd(m.asOf)} 잠정` : m.live ? `${mmdd(m.asOf)} 장중` : `${mmdd(m.asOf)} 종가` }
         : { label, now: "확인 불가", d1: "–", d5: "–", asOf: "–", muted: true },
     );
   };
@@ -93,7 +97,7 @@ function MacroPanel({ d }: { d: InsightsData }) {
       value={[
         nw(u ? `10년물 ${u.value.toFixed(3)}%` : "10년물 –", "u"),
         mv.wti ? nw(<span className="text-[0.8125rem]">WTI {mv.wti.value.toFixed(1)}</span>, "w") : null,
-        mv.krw ? nw(<span className="text-[0.8125rem]">원/달러 {mv.krw.value.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}</span>, "k") : null,
+        krw ? nw(<span className="text-[0.8125rem]">원/달러 {fmtKrw(krw.value)}</span>, "k") : null,
       ]}
       chip={risk ? <Pill tone={risk.key === "risk-off" ? "amber" : risk.key === "risk-on" ? "green" : "muted"}>{risk.key === "risk-off" ? "위험 회피" : risk.key === "risk-on" ? "위험 선호" : "혼조"}</Pill> : u ? <Pill tone={above ? "amber" : "muted"}>{above ? "5% 위" : "5% 아래"}</Pill> : undefined}
       defaultOpen
@@ -138,7 +142,7 @@ function MacroPanel({ d }: { d: InsightsData }) {
         </tbody>
       </table>
       <p className="text-[10.5px] leading-4 text-muted-foreground">
-        &lsquo;기준&rsquo;은 값의 날짜입니다. &lsquo;종가&rsquo; 표시는 마감된 정산·종가라 날짜가 같으면 값이 바뀌지 않아요. 원/달러는 서울 하나은행 고시(네이버 금융)이고 장중에는 &lsquo;장중&rsquo;으로 표시해요. 10년물은 마감 전에는 &lsquo;실시간 시각&rsquo;으로 보여요.
+        &lsquo;기준&rsquo;은 값의 날짜입니다. &lsquo;종가&rsquo; 표시는 마감된 정산·종가라 날짜가 같으면 값이 바뀌지 않아요. 원/달러는 서울 하나은행 고시(네이버 금융)이고 다음 영업일 행이 생기기 전까지는 &lsquo;잠정&rsquo;으로 표시해요(삼각 환율 카드·지수·환율 타일과 같은 값). 10년물은 마감 전에는 &lsquo;실시간 시각&rsquo;으로 보여요.
         {brentYahoo ? " 브렌트는 네이버 시세가 멈춰 있어 야후의 마감된 일봉을 썼어요." : ""} 선물 근월물 기준이라 만기 교체 때 값이 튈 수 있어요.
       </p>
       {r.spread10s2s ? (
