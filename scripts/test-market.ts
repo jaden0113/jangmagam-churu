@@ -422,8 +422,8 @@ import { lowChip, lowText } from "../src/lib/insights/format.ts";
 console.log("v15 jpy ok");
 
 // ── v16: 삼각 환율 실시간 계산 · 원/달러 공용 값 · 최근 저점 기준일 ──
-import { computeFxCross, hanaLeg, lowSince, parseWorldRows, worldLeg } from "../src/lib/market/fx-cross.ts";
-import { currentUsdKrw, publishUsdKrw, resetUsdKrwForTest } from "../src/lib/fx-store.ts";
+import { changePct5, computeFxCross, hanaLeg, lowSince, parseWorldRows, worldLeg } from "../src/lib/market/fx-cross.ts";
+import { currentUsdKrw, overlayUsdKrw, publishUsdKrw, resetUsdKrwForTest } from "../src/lib/fx-store.ts";
 {
   const rows = (pairs: [string, number][]) => pairs.map(([day, close]) => ({ day, close }));
   const usd = rows([["2026-11-30", 1327.0], ["2026-12-01", 1329.0], ["2026-12-02", 1327.5], ["2026-12-03", 1321.0], ["2026-12-04", 1321.5]]);
@@ -446,6 +446,7 @@ import { currentUsdKrw, publishUsdKrw, resetUsdKrwForTest } from "../src/lib/fx-
   assert.equal(out.usdkrw?.value, 1321.5);
   assert.equal(out.usdkrw?.final, false);
   assert.equal(out.usdkrw?.noticeAt, "16:04");
+  assert.equal(out.usdkrw?.d5, null); // 봉 5개뿐이라 5일 변화는 계산하지 않는다
   assert.equal(out.jpykrw?.asOf, "2026-12-04");
   assert.equal(out.jpykrw?.d1, 0.1);
   assert.equal(out.usdjpy?.asOf, "2026-12-04");
@@ -484,17 +485,29 @@ import { currentUsdKrw, publishUsdKrw, resetUsdKrwForTest } from "../src/lib/fx-
 
   // 원/달러 공용 저장소: 고시 시각이 가장 늦은 값 하나만 남는다
   resetUsdKrwForTest();
-  publishUsdKrw({ price: 1321.5, change: 0.5, pct: 0.04, at: "2026-12-06T16:04:43+09:00", src: "snapshot" });
-  publishUsdKrw({ price: 1321.9, change: 0.9, pct: 0.07, at: "2026-12-06T16:20:00+09:00", src: "tile" });
-  publishUsdKrw({ price: 1321.4, change: 0.4, pct: 0.03, at: "2026-12-06T16:10:00+09:00", src: "snapshot" }); // 더 오래된 값은 무시
-  publishUsdKrw({ price: 1000, change: 0, pct: 0, at: null, src: "x" }); // 시각 없는 값은 무시
-  publishUsdKrw({ price: Number.NaN, change: 0, pct: 0, at: "2026-12-06T16:30:00+09:00", src: "x" });
+  publishUsdKrw({ price: 1321.5, change: 0.5, pct: 0.04, d5: 0.2, at: "2026-12-06T16:04:43+09:00", src: "snapshot" });
+  publishUsdKrw({ price: 1321.9, change: 0.9, pct: 0.07, d5: 0.33, at: "2026-12-06T16:20:00+09:00", src: "tile" });
+  publishUsdKrw({ price: 1321.4, change: 0.4, pct: 0.03, d5: 0.1, at: "2026-12-06T16:10:00+09:00", src: "snapshot" }); // 더 오래된 값은 무시
+  publishUsdKrw({ price: 1000, change: 0, pct: 0, d5: 0, at: null, src: "x" }); // 시각 없는 값은 무시
+  publishUsdKrw({ price: Number.NaN, change: 0, pct: 0, d5: 0, at: "2026-12-06T16:30:00+09:00", src: "x" });
   assert.equal(currentUsdKrw()?.price, 1321.9);
+  assert.equal(currentUsdKrw()?.d5, 0.33);
   assert.equal(currentUsdKrw()?.src, "tile");
   assert.equal(currentUsdKrw()?.at, new Date("2026-12-06T16:20:00+09:00").toISOString());
-  // 같은 시각이면 나중에 받은 값
-  publishUsdKrw({ price: 1321.95, change: 0.95, pct: 0.07, at: "2026-12-06T16:20:00+09:00", src: "fx" });
+  // 같은 시각이면 나중에 받은 값. 5일도 그 관측의 값으로 같이 바뀐다.
+  publishUsdKrw({ price: 1321.95, change: 0.95, pct: 0.07, d5: 0.41, at: "2026-12-06T16:20:00+09:00", src: "fx" });
   assert.equal(currentUsdKrw()?.price, 1321.95);
+  assert.equal(currentUsdKrw()?.d5, 0.41);
+  const base = { value: 1320, d1: 0.1, d5: 0.4, prev: 1318 };
+  const fresh = overlayUsdKrw(base, currentUsdKrw(), "2026-12-06T16:10:00+09:00");
+  assert.equal(fresh.value, 1321.95);
+  assert.equal(fresh.d1, 0.07);
+  assert.equal(fresh.d5, 0.41);
+  const kept = overlayUsdKrw(base, currentUsdKrw(), "2026-12-06T16:30:00+09:00");
+  assert.equal(kept.value, 1320);
+  assert.equal(kept.d5, 0.4);
+  assert.equal(changePct5([100, 101, 102, 103, 104]), null);
+  assert.equal(changePct5([100, 101, 102, 103, 104, 110]), 10);
 }
 console.log("v16 fx ok");
 
@@ -537,3 +550,26 @@ import { annotateFxProvisional, briefFxProvisional } from "../src/lib/fx-brief.t
   assert.equal((again.match(/잠정/g) || []).length, (tagged.match(/잠정/g) || []).length);
 }
 console.log("v16.1 fx-brief ok");
+
+// ── v17: 홈 분위기 · 츄르 한마디 ──
+import { firstInsightSentence, moodFromKospi, sparkCloses, splitBrief, KOSPI_MOOD_THRESHOLD } from "../src/lib/home-brief.ts";
+{
+  assert.equal(KOSPI_MOOD_THRESHOLD, 0.5);
+  assert.equal(moodFromKospi(0.5), "clear");
+  assert.equal(moodFromKospi(4.34), "clear");
+  assert.equal(moodFromKospi(0.49), "cloud");
+  assert.equal(moodFromKospi(0), "cloud");
+  assert.equal(moodFromKospi(-0.49), "cloud");
+  assert.equal(moodFromKospi(-0.5), "rain");
+  assert.equal(moodFromKospi(Number.NaN), "cloud");
+  const body = `## 핵심 요약\n\n- 코스피\n\n## 그래서 무엇이 중요한가\n\n1. **[위험 선호] 코스피가 하루 만에 4.34% 올랐습니다.** — 종가 4,915.68은 전 거래일 대비 상승입니다.\n   - 근거: 코스피 +4.34% · 기준 2026.11.27 종가\n\n인사이트는 규칙으로 계산한 해석입니다.\n`;
+  assert.equal(firstInsightSentence(body), "코스피가 하루 만에 4.34% 올랐습니다.");
+  const { blocks } = splitBrief(`${body}\n---\n면책 문장입니다.\n`, false);
+  assert.ok(blocks.some((b) => b.id === "insight" && b.collapsible));
+  assert.ok(blocks.some((b) => b.id === "summary" && !b.collapsible));
+  assert.equal(firstInsightSentence("## 핵심 요약\n\n없음"), null);
+  assert.equal(firstInsightSentence("## 그래서 무엇이 중요한가\n\n"), null);
+  assert.deepEqual(sparkCloses([{ date: "a", close: 1 }, { date: "b", close: 2 }, { date: "c", close: 3 }], 2), [2, 3]);
+  assert.deepEqual(sparkCloses(undefined), []);
+}
+console.log("v17 home ok");

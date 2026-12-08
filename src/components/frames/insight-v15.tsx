@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { publishUsdKrw, useUsdKrw } from "@/lib/fx-store";
+import { overlayUsdKrw, publishUsdKrw, useUsdKrw } from "@/lib/fx-store";
 import { lowChip, lowText, mmdd, type BokBlock, type FxCross, type FxLeg, type InsightsData, type IntradayRow } from "@/lib/insights/format";
 import { Pill } from "./ui";
-import { Fold, Unavailable, nw, signed, tone } from "./insight-ui";
+import { Fold, MetricRows, Unavailable, nw, signed, tone } from "./insight-ui";
 
 export const fmtKrw = (v: number) => v.toLocaleString("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const won = (v: number) => v.toLocaleString("ko-KR", { maximumFractionDigits: 0 });
@@ -53,7 +53,7 @@ export function useLiveFx(initial: FxCross | undefined, snapshotAt: string) {
   const fx = live?.fx ?? initial;
   const k = fx?.usdkrw;
   useEffect(() => {
-    if (k && !k.final && k.noticeIso) publishUsdKrw({ price: k.value, change: k.change ?? 0, pct: k.d1, at: k.noticeIso, src: live ? "live" : "snapshot" });
+    if (k && !k.final && k.noticeIso) publishUsdKrw({ price: k.value, change: k.change ?? 0, pct: k.d1, d5: k.d5, at: k.noticeIso, src: live ? "live" : "snapshot" });
   }, [k, live]);
   return { fx, source: live ? ("live" as const) : ("snapshot" as const), at: live?.at ?? snapshotAt };
 }
@@ -67,7 +67,7 @@ export function FxTrianglePanel({ d }: { d: InsightsData }) {
   // 원/달러는 화면 어디서든 같은 값: 공용 저장소에서 고시 시각이 가장 늦은 값을 쓴다(타일·매크로 표와 동일).
   const k0 = fx.usdkrw;
   const newer = Boolean(k0 && shared && !k0.final && k0.noticeIso && shared.at && new Date(shared.at).getTime() > new Date(k0.noticeIso).getTime());
-  const k: FxLeg | null = k0 && newer && shared ? { ...k0, value: shared.price, change: shared.change, d1: shared.pct, noticeIso: shared.at, noticeAt: shared.at ? hhmmKst(shared.at) : k0.noticeAt } : k0;
+  const k: FxLeg | null = k0 && newer && shared ? { ...overlayUsdKrw(k0, shared), change: shared.change, noticeIso: shared.at, noticeAt: shared.at ? hhmmKst(shared.at) : k0.noticeAt } : k0;
   const u = fx.usdjpy;
   const low = j?.low;
   // 현재 값이 저점이 아니면(저점 직후 반등) 최근 10영업일 저점으로 기준일을 다시 잡는다.
@@ -90,28 +90,18 @@ export function FxTrianglePanel({ d }: { d: InsightsData }) {
       chip={chip ? <Pill tone="gold">{chip}</Pill> : undefined}
       accent={Boolean(chip)}
     >
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="text-muted-foreground">
-            <th className="py-1 text-left font-medium">환율</th>
-            <th className="py-1 text-right font-medium">현재</th>
-            <th className="py-1 pl-2 text-right font-medium">1일</th>
-            <th className="py-1 pl-2 text-right font-medium">5일</th>
-            <th className="py-1 pl-2 text-right font-medium">기준</th>
-          </tr>
-        </thead>
-        <tbody className="tabular-nums">
-          {rows.map((r) => (
-            <tr key={r.label} className={`border-t border-border/60 ${r.muted ? "text-muted-foreground/50" : ""}`}>
-              <td className="whitespace-nowrap py-1.5">{r.label}</td>
-              <td className="py-1.5 text-right">{r.now}</td>
-              <td className="py-1.5 pl-2 text-right">{r.d1}</td>
-              <td className="py-1.5 pl-2 text-right">{r.d5}</td>
-              <td className="py-1.5 pl-2 text-right text-[10.5px] leading-4 text-muted-foreground">{r.asOf}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <MetricRows
+        name="환율"
+        rows={rows.map((r) => ({
+          key: r.label,
+          label: r.unit && !r.muted ? `${r.label}` : r.label,
+          now: r.now,
+          d1: r.d1,
+          d5: r.d5,
+          asOf: r.asOf,
+          muted: r.muted,
+        }))}
+      />
       {j ? (
         <div className="rounded-xl bg-muted/50 px-3 py-2.5">
           <p className="font-semibold">원/100엔 {j.value.toFixed(2)}원{lowText(low) ? <> · <span className="text-gold">{lowText(low)}</span></> : null}</p>
@@ -220,7 +210,7 @@ export function WeeklyPanel({ d }: { d: InsightsData }) {
             ]
           : "자료 없음"
       }
-      chip={last ? <Pill tone={last.gapPct >= 0 ? "muted" : "amber"}>{`${last.done ? "주봉" : "이번 주"} 200일선 ${last.gapPct >= 0 ? "위" : "아래"}`}</Pill> : undefined}
+      chip={last ? <Pill tone={last.gapPct >= 0 ? "muted" : "amber"}>{`${mmdd(last.week)} ${last.done ? "주봉" : "이번 주"} 200일선 ${last.gapPct >= 0 ? "위" : "아래"}`}</Pill> : undefined}
     >
       {sp ? (
         <>

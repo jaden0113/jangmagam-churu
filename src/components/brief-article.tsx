@@ -47,6 +47,17 @@ function TextBlock({ markdown }: { markdown: string }) {
   );
 }
 
+export function BriefArticleCharts({ brief, files, fxProvisional = false }: { brief: Brief; files: string[]; fxProvisional?: boolean }) {
+  if (!files.length) return null;
+  return (
+    <div className="space-y-3">
+      {files.map((file) => (
+        <ChartSlot key={file} brief={brief} file={file} fxProvisional={fxProvisional} />
+      ))}
+    </div>
+  );
+}
+
 export function BriefArticle({ brief, fxProvisional = false }: { brief: Brief; fxProvisional?: boolean }) {
   const parts = brief.body.split(/\[\[IMAGE:([a-zA-Z0-9_.-]+)\]\]/g);
   return (

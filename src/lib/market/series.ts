@@ -1,3 +1,4 @@
+import { changePct5 } from "./fx-cross";
 import type { Bar } from "./indicators";
 import { barDay, FX_SYMBOL, fetchNaverBars, fetchNaverFxLive, fetchNaverFxRows, fetchNaverQuote, mergeFxLive, naverCode, priorBarClose } from "./naver";
 
@@ -20,6 +21,8 @@ export type Series = {
   officialChangePct?: number | null;
   /** 원/달러: quoteAt 이 하나은행 현재 고시 회차의 시각인가(회차가 없어 만든 대체 시각이면 false) */
   fxNotice?: boolean;
+  /** 원/달러: changePct5 로 계산한 5거래일 변화율(%). 타일·표·삼각 카드가 같은 값을 쓴다. */
+  d5?: number | null;
 };
 
 type Row = { at: number; series: Series };
@@ -114,6 +117,7 @@ async function fetchFxSeries(): Promise<Series | null> {
       prevClose: m.prevClose,
       officialChangePct: m.ratio,
       fxNotice: Boolean(m.live && m.at),
+      d5: changePct5(bars.map((b) => b.c)),
       stale: false,
     };
   } catch {

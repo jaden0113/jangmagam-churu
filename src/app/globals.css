@@ -73,7 +73,7 @@
   --ring: #8a6a2f;
   --up: #c81e1e;
   --down: #1d4ed8;
-  --gold: #8a6a2f;
+  --gold: #70541c;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -275,4 +275,14 @@
 }
 .brief-foot p {
   margin: 0.5rem 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html body,
+  html body :where(*) {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
