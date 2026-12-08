@@ -22,9 +22,9 @@ export function BriefView({ brief, newerDates = [] }: { brief: Brief; newerDates
       </p>
       <h1 className="mt-2 font-serif text-[1.65rem] font-bold leading-[1.35] tracking-tight sm:text-4xl">{brief.title}</h1>
       {!hasSummary ? (
-        <div className="-mx-4 mt-5 flex gap-2 overflow-x-auto px-4 pb-1">
+        <div className="mt-5 grid grid-cols-2 gap-2">
           {highlights.map((quote) => (
-            <div key={quote.id} className="min-w-[148px] flex-1 rounded-2xl border border-border bg-card px-3 py-3">
+            <div key={quote.id} className="min-w-0 rounded-2xl border border-border bg-card px-3 py-3">
               <p className="text-xs text-muted-foreground">{quote.name}</p>
               <p className="mt-1 text-lg font-semibold tabular-nums tracking-tight">{quote.closeText}</p>
               <p className={`text-sm tabular-nums ${tone(quote.changePct)}`}>{quote.changePctText}</p>

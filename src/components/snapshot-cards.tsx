@@ -27,7 +27,7 @@ function Card({ quote, big, provisional }: { quote: Quote; big?: boolean; provis
         <span className="mr-0.5 text-[0.7em] align-[0.08em]">{mark(s)}</span>
         {pct}
       </p>
-      <p className="mt-1.5 truncate text-[0.9375rem] font-semibold tabular-nums">{quote.closeText}</p>
+      <p className="mt-1.5 whitespace-nowrap text-[0.9375rem] font-semibold tabular-nums">{quote.closeText}</p>
     </div>
   );
 }
@@ -83,37 +83,27 @@ export function SnapshotCards({ quotes, fxProvisional = false }: { quotes: Quote
           표로 자세히 보기
           <span className="text-muted-foreground transition-transform group-open:rotate-180">⌄</span>
         </summary>
-        <div className="overflow-x-auto px-2 pb-3">
-          <table className="w-full min-w-[560px] border-collapse text-sm">
-            <caption className="sr-only">마감 성적</caption>
-            <thead>
-              <tr className="text-xs text-muted-foreground">
-                {["구분", "종가", "전일 대비", "등락률", "비교일"].map((head, i) => (
-                  <th key={head} className={`px-3 py-2 font-medium ${i === 0 ? "sticky left-0 bg-card text-left" : "text-right"}`}>
-                    {head}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {quotes.map((q) => {
-                const s = sign(q);
-                return (
-                  <tr key={q.id} className="border-t border-border/70">
-                    <th className="sticky left-0 whitespace-nowrap bg-card px-3 py-2.5 text-left font-medium">{q.name}{q.id === "KRW" && fxProvisional ? <span className="ml-1 font-semibold text-gold">잠정</span> : null}</th>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{q.closeText}</td>
-                    <td className={`px-3 py-2.5 text-right tabular-nums ${tone(s)}`}>{q.changeText}</td>
-                    <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${tone(s)}`}>
-                      {mark(s)}
-                      {q.changePctText.replace(/^[+-]/, "")}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{q.prevDateText}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <ul className="space-y-2 px-3 pb-3">
+          {quotes.map((q) => {
+            const s = sign(q);
+            return (
+              <li key={q.id} className="rounded-xl bg-muted/50 px-3 py-2.5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-medium">
+                    {q.name}
+                    {q.id === "KRW" && fxProvisional ? <span className="ml-1 font-semibold text-gold">잠정</span> : null}
+                  </span>
+                  <span className="whitespace-nowrap tabular-nums">{q.closeText}</span>
+                </div>
+                <p className={`mt-0.5 tabular-nums ${tone(s)}`}>
+                  {q.changeText} · {mark(s)}
+                  {q.changePctText.replace(/^[+-]/, "")}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">비교 {q.prevDateText}</p>
+              </li>
+            );
+          })}
+        </ul>
       </details>
     </section>
   );

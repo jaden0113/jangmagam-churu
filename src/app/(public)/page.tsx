@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { BriefView } from "@/components/brief-view";
+import { HomeDashboard } from "@/components/home-dashboard";
 import { latestBrief } from "@/lib/briefs";
 import { ogTitle } from "@/lib/seo";
 import { siteUrl } from "@/lib/paths";
@@ -61,7 +61,7 @@ export default async function HomePage() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <BriefView brief={brief} />
+      <HomeDashboard brief={brief} />
     </>
   );
 }

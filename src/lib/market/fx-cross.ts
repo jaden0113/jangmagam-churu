@@ -5,6 +5,16 @@ import type { FxCross, FxLeg, LowSince } from "../insights/format.ts";
 
 const r = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 const pct = (a: number, b: number) => (b ? (a / b - 1) * 100 : null);
+
+/**
+ * 마지막 종가 대비 5거래일 전 종가의 변화율(%). 봉이 6개보다 적으면 null.
+ * 원/달러 타일·매크로 표·삼각 카드가 이 함수 하나만 쓴다.
+ */
+export function changePct5(closes: readonly number[]): number | null {
+  if (closes.length < 6) return null;
+  const v = pct(closes[closes.length - 1], closes[closes.length - 6]);
+  return v === null ? null : r(v);
+}
 const DAY_MS = 86_400_000;
 const years = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / (365.25 * DAY_MS);
 
@@ -43,7 +53,6 @@ export function hanaLeg(rowsIn: FxRow[], live: FxLive | null, today: string): { 
   const last = bars[bars.length - 1];
   const d1 = m.live ? (m.ratio ?? pct(m.price, m.prevClose)) : pct(last.close, bars[bars.length - 2].close);
   const prev = m.live ? m.prevClose : bars[bars.length - 2].close;
-  const d5 = bars.length >= 6 ? pct(last.close, bars[bars.length - 6].close) : null;
   return {
     bars,
     leg: {
@@ -52,7 +61,7 @@ export function hanaLeg(rowsIn: FxRow[], live: FxLive | null, today: string): { 
       prev: r(prev, 4),
       change: r(last.close - prev, 4),
       d1: d1 === null ? null : r(d1),
-      d5: d5 === null ? null : r(d5),
+      d5: changePct5(bars.map((b) => b.close)),
       final: m.live ? false : last.day < today,
       round: m.round,
       noticeAt: m.live && m.at ? kstHm(m.at) : null,
@@ -84,9 +93,8 @@ export function worldLeg(rows: WorldRow[], today: string): FxLeg | null {
   if (done.length < 2) return null;
   const last = done[done.length - 1];
   const prev = done[done.length - 2];
-  const d5 = done.length >= 6 ? pct(last.close, done[done.length - 6].close) : null;
   const d1 = pct(last.close, prev.close);
-  return { asOf: last.day, value: last.close, prev: prev.close, change: r(last.close - prev.close, 4), d1: d1 === null ? null : r(d1), d5: d5 === null ? null : r(d5), final: true, open: last.open, high: last.high, low: last.low };
+  return { asOf: last.day, value: last.close, prev: prev.close, change: r(last.close - prev.close, 4), d1: d1 === null ? null : r(d1), d5: changePct5(done.map((b) => b.close)), final: true, open: last.open, high: last.high, low: last.low };
 }
 
 export type FxCrossInput = {
