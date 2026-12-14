@@ -23,6 +23,8 @@ export type Tile = {
   /** 20일선 대비 % */
   vsMa20: number | null;
   trend: string;
+  /** 원/달러 5거래일 변화율(%). 다른 타일은 null. */
+  d5: number | null;
 };
 
 export type CardVol = { up1: number; above1: number; below1: number; th1: number; n: number; sigmaDailyPct: number; periodEnd: string };
@@ -176,6 +178,7 @@ export async function loadNow(opts?: { personal?: boolean }): Promise<NowPayload
       rsi: ind?.rsi14 ?? null,
       vsMa20: ind && ind.ma20 ? (s.price / ind.ma20 - 1) * 100 : null,
       trend: trendText(ind),
+      d5: s.d5 ?? null,
     });
   }
 

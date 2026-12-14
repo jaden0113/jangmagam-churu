@@ -3,9 +3,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ageMinutes, fmtEok, fmtShares, mmdd, type InsightsData, type MoveItem } from "@/lib/insights/format";
 import { Move, Pill, SectionTitle } from "./ui";
-import { Fold, Kv, Unavailable, hhmm, nw, signed, srcShort, tone } from "./insight-ui";
+import { Fold, Kv, MetricRows, Unavailable, hhmm, nw, signed, srcShort, tone } from "./insight-ui";
 import { FxTrianglePanel, SemisRetrace, WeeklyPanel, fmtKrw } from "./insight-v15";
-import { useUsdKrw } from "@/lib/fx-store";
+import { overlayUsdKrw, useUsdKrw } from "@/lib/fx-store";
 
 type Payload = { ok: boolean; serverMs: number; data: InsightsData | null };
 
@@ -54,7 +54,7 @@ function MacroPanel({ d }: { d: InsightsData }) {
   const mv = o?.moves ?? {};
   // 원/달러는 화면의 다른 곳(타일·삼각 환율)과 같은 값: 공용 저장소(고시 시각이 가장 늦은 값)가 있으면 그 값을 쓴다.
   const shared = useUsdKrw();
-  const krw = mv.krw && mv.krw.live && shared?.at ? { ...mv.krw, value: shared.price, d1: shared.pct, prev: shared.price - shared.change } : mv.krw;
+  const krw = mv.krw && mv.krw.live && shared?.at ? { ...overlayUsdKrw(mv.krw, shared), prev: shared.price - shared.change } : mv.krw;
   const tnxMove = mv.tnx ?? null;
   rows.push(
     u
@@ -119,28 +119,7 @@ function MacroPanel({ d }: { d: InsightsData }) {
       ) : (
         <Unavailable>10년물 시세를 받지 못했습니다.</Unavailable>
       )}
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="text-muted-foreground">
-            <th className="py-1 text-left font-medium">자산</th>
-            <th className="py-1 text-right font-medium">현재</th>
-            <th className="py-1 text-right font-medium">1일</th>
-            <th className="py-1 text-right font-medium">5일</th>
-            <th className="py-1 text-right font-medium">기준</th>
-          </tr>
-        </thead>
-        <tbody className="tabular-nums">
-          {rows.map((row) => (
-            <tr key={row.label} className={`border-t border-border/60 ${row.muted ? "text-muted-foreground/50" : ""}`}>
-              <td className="py-1.5">{row.label}</td>
-              <td className="py-1.5 text-right">{row.now}</td>
-              <td className="py-1.5 text-right">{row.d1}</td>
-              <td className="py-1.5 text-right">{row.d5}</td>
-              <td className="py-1.5 text-right text-[10.5px] text-muted-foreground">{row.asOf}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <MetricRows rows={rows.map((row) => ({ key: row.label, label: row.label, now: row.now, d1: row.d1, d5: row.d5, asOf: row.asOf, muted: row.muted }))} />
       <p className="text-[10.5px] leading-4 text-muted-foreground">
         &lsquo;기준&rsquo;은 값의 날짜입니다. &lsquo;종가&rsquo; 표시는 마감된 정산·종가라 날짜가 같으면 값이 바뀌지 않아요. 원/달러는 서울 하나은행 고시(네이버 금융)이고 다음 영업일 행이 생기기 전까지는 &lsquo;잠정&rsquo;으로 표시해요(삼각 환율 카드·지수·환율 타일과 같은 값). 10년물은 마감 전에는 &lsquo;실시간 시각&rsquo;으로 보여요.
         {brentYahoo ? " 브렌트는 네이버 시세가 멈춰 있어 야후의 마감된 일봉을 썼어요." : ""} 선물 근월물 기준이라 만기 교체 때 값이 튈 수 있어요.
@@ -193,13 +172,13 @@ function MacroPanel({ d }: { d: InsightsData }) {
 function Bar({ label, v, max }: { label: string; v: number; max: number }) {
   const w = max > 0 ? Math.min(50, (Math.abs(v) / max) * 50) : 0;
   return (
-    <div className="grid grid-cols-[2.75rem_1fr_4.5rem] items-center gap-2 text-xs">
+    <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-2 text-xs">
       <span className="text-muted-foreground">{label}</span>
       <div className="relative h-2 rounded-full bg-muted">
         <span className="absolute inset-y-0 left-1/2 w-px bg-muted-foreground/50" />
         <span className={`absolute inset-y-0 rounded-full ${v >= 0 ? "bg-up/70" : "bg-down/70"}`} style={v >= 0 ? { left: "50%", width: `${w}%` } : { right: "50%", width: `${w}%` }} />
       </div>
-      <span className={`text-right font-semibold tabular-nums ${tone(v)}`}>{fmtEok(v)}</span>
+      <span className={`whitespace-nowrap text-right font-semibold tabular-nums ${tone(v)}`}>{fmtEok(v)}</span>
     </div>
   );
 }

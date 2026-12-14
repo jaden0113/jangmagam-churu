@@ -43,13 +43,60 @@ export function Unavailable({ children }: { children: ReactNode }) {
 
 export function Kv({ k, v, sub }: { k: string; v: ReactNode; sub?: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
       <span className="text-muted-foreground">
         {k}
-        {sub ? <span className="ml-1 text-[10.5px] text-muted-foreground/70">{sub}</span> : null}
+        {sub ? <span className="ml-1 text-[10.5px]">{sub}</span> : null}
       </span>
-      <span className="font-semibold tabular-nums">{v}</span>
+      <span className="ml-auto max-w-full text-right font-semibold tabular-nums">{v}</span>
     </div>
+  );
+}
+
+export type MetricRow = { key: string; label: string; now: ReactNode; d1: ReactNode; d5: ReactNode; asOf: string; muted?: boolean };
+
+/** 폰에서는 세로 카드, 넓은 화면에서는 표. 숫자는 말줄임 없이 그대로 보여 준다. */
+export function MetricRows({ rows, name = "자산" }: { rows: MetricRow[]; name?: string }) {
+  return (
+    <>
+      <ul className="space-y-1.5 md:hidden">
+        {rows.map((row) => (
+          <li key={row.key} className={`rounded-lg border border-border/70 px-2.5 py-2 ${row.muted ? "text-muted-foreground" : ""}`}>
+            <div className="flex items-baseline justify-between gap-3">
+              <span>{row.label}</span>
+              <span className="text-right text-[0.9375rem] font-semibold tabular-nums">{row.now}</span>
+            </div>
+            <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] leading-4 tabular-nums">
+              <span>1일 {row.d1}</span>
+              <span>5일 {row.d5}</span>
+              <span className="text-muted-foreground">{row.asOf}</span>
+            </p>
+          </li>
+        ))}
+      </ul>
+      <table className="hidden w-full text-xs md:table">
+        <thead>
+          <tr className="text-muted-foreground">
+            <th className="py-1 text-left font-medium">{name}</th>
+            <th className="py-1 text-right font-medium">현재</th>
+            <th className="py-1 pl-2 text-right font-medium">1일</th>
+            <th className="py-1 pl-2 text-right font-medium">5일</th>
+            <th className="py-1 pl-2 text-right font-medium">기준</th>
+          </tr>
+        </thead>
+        <tbody className="tabular-nums">
+          {rows.map((row) => (
+            <tr key={row.key} className={`border-t border-border/60 ${row.muted ? "text-muted-foreground" : ""}`}>
+              <td className="whitespace-nowrap py-1.5">{row.label}</td>
+              <td className="py-1.5 text-right">{row.now}</td>
+              <td className="py-1.5 pl-2 text-right">{row.d1}</td>
+              <td className="py-1.5 pl-2 text-right">{row.d5}</td>
+              <td className="py-1.5 pl-2 text-right text-[10.5px] leading-4 text-muted-foreground">{row.asOf}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }
 

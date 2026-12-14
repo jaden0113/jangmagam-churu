@@ -288,7 +288,7 @@ export function MacroStrip({ initial, serverMs }: { initial: MacroData | null; s
         </div>
       ) : null}
       {last && now - last.releaseMs < 36 * 3600_000 ? (
-        <p className={`${next ? "mt-1.5 border-t border-border/60 pt-1.5" : ""} truncate text-[11px] text-muted-foreground`}>
+        <p className={`${next ? "mt-1.5 border-t border-border/60 pt-1.5" : ""} text-[11px] leading-4 text-muted-foreground`}>
           <span className="mr-1.5 font-medium text-gold">직전</span>
           {last.name}
           {lastMetric ? (

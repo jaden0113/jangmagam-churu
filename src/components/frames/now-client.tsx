@@ -9,6 +9,7 @@ import { fmtNum, fmtPrice, fmtSignedMoney } from "@/lib/format";
 import { Disclaimer, Move, Pill, SectionTitle } from "./ui";
 import { Spark } from "./spark";
 import { publishUsdKrw, useUsdKrw } from "@/lib/fx-store";
+import { signed } from "./insight-ui";
 
 const REFRESH_SECONDS = 90;
 
@@ -90,12 +91,12 @@ export function NowClient({ initial }: { initial: NowPayload }) {
   const sharedKrw = useUsdKrw();
   useEffect(() => {
     const fx = data.tiles.find((t) => t.symbol === "KRW=X");
-    if (fx?.fxNotice && fx.quoteAt) publishUsdKrw({ price: fx.price, change: fx.change, pct: fx.changePct, at: fx.quoteAt, src: "tile" });
+    if (fx?.fxNotice && fx.quoteAt) publishUsdKrw({ price: fx.price, change: fx.change, pct: fx.changePct, d5: fx.d5, at: fx.quoteAt, src: "tile" });
   }, [data.tiles]);
   const tiles = data.tiles.map((t) => {
     if (t.symbol !== "KRW=X" || !t.fxNotice || !t.quoteAt || !sharedKrw?.at) return t;
     if (new Date(sharedKrw.at).getTime() <= new Date(t.quoteAt).getTime()) return t;
-    return { ...t, price: sharedKrw.price, change: sharedKrw.change, changePct: sharedKrw.pct ?? t.changePct, quoteAt: sharedKrw.at };
+    return { ...t, price: sharedKrw.price, change: sharedKrw.change, changePct: sharedKrw.pct ?? t.changePct, d5: sharedKrw.d5, quoteAt: sharedKrw.at };
   });
   const { sessions } = data;
   const high = data.alerts.filter((a) => a.level === "high");
@@ -147,6 +148,11 @@ export function NowClient({ initial }: { initial: NowPayload }) {
               <Move pct={t.changePct} />
               <span className="ml-1.5 text-xs text-muted-foreground tabular-nums">{t.change > 0 ? "+" : ""}{fmtNum(t.change, t.group === "fx" ? 2 : 2)}</span>
             </p>
+            {t.group === "fx" && t.d5 !== null ? (
+              <p className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
+                5일 <span className={`font-semibold ${t.d5 > 0 ? "text-up" : t.d5 < 0 ? "text-down" : ""}`}>{signed(t.d5)}%</span>
+              </p>
+            ) : null}
             <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
               {t.trend}
               {t.rsi !== null ? ` · RSI ${t.rsi.toFixed(0)}` : ""}

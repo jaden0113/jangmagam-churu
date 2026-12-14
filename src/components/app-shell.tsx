@@ -23,10 +23,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         id="app-scroll"
         ref={ref}
         className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain [-webkit-overflow-scrolling:touch]"
+        style={{ scrollPaddingBottom: "calc(4.25rem + env(safe-area-inset-bottom))" }}
       >
         <main
           className="mx-auto w-full max-w-xl px-4"
-          style={{ paddingBottom: "1.5rem" }}
+          style={{ paddingBottom: "calc(4.25rem + env(safe-area-inset-bottom))" }}
         >
           {children}
         </main>
