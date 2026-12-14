@@ -40,6 +40,7 @@ import pandas as pd
 import requests
 import insights
 import naver_prices
+import technical
 from curl_cffi import requests as cffi_requests
 from matplotlib import font_manager
 from PIL import Image, ImageDraw, ImageFont
@@ -1226,6 +1227,12 @@ def generate(date_str: str | None, out_root: Path) -> dict:
         "items": [{key: item[key] for key in ("key", "category", "label", "title", "text", "number", "asOf", "tone")} for item in insights_result.get("items", [])],
         "missing": insights_result.get("missing", []),
     }
+    try:
+        technical_result = technical.build_for_brief(target)
+    except Exception as exc:  # noqa: BLE001 - 지표 계산이 막혀도 브리핑 본문은 남긴다
+        log(f"기술적 분석 계산 실패: {exc}")
+        technical_result = technical.empty_report(target)
+    snapshot["technical"] = technical_result
     (out_dir / "post.md").write_text(post, encoding="utf-8")
     (out_dir / "data.json").write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     log(f"저장: {out_dir}")

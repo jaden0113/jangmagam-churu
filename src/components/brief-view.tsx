@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Brief } from "@/lib/types";
 import { BriefArticle, OriginalCharts } from "./brief-article";
+import { TechnicalSection } from "./technical-section";
 import { briefFxProvisional } from "@/lib/fx-brief";
 
 function tone(pct: number) {
@@ -32,6 +33,7 @@ export function BriefView({ brief, newerDates = [] }: { brief: Brief; newerDates
           ))}
         </div>
       ) : null}
+      <TechnicalSection technical={brief.data.technical} className="mt-6" />
       <div className="mt-6">
         <BriefArticle brief={brief} fxProvisional={briefFxProvisional(brief.data.fx, brief.date, newerDates)} />
       </div>
