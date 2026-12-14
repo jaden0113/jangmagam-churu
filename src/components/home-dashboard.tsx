@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Cloud, CloudRain, Sun } from "lucide-react";
+import { ChevronRight, Cloud, CloudRain, Sun } from "lucide-react";
 import type { Brief, Quote } from "@/lib/types";
 import { briefFxProvisional } from "@/lib/fx-brief";
 import { HOME_TILES, MOOD_LABEL, homeModel, sparkCloses, type Mood } from "@/lib/home-brief";
@@ -108,6 +108,14 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
           );
         })}
       </div>
+
+      <Link
+        href="/us"
+        className="mt-2 flex min-h-11 items-center justify-between rounded-2xl border border-border bg-card px-3.5 text-sm font-medium active:bg-muted"
+      >
+        <span>미국 주도섹터 보기</span>
+        <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+      </Link>
 
       <TechnicalSection technical={brief.data.technical} />
 

@@ -573,3 +573,57 @@ import { firstInsightSentence, moodFromKospi, sparkCloses, splitBrief, KOSPI_MOO
   assert.deepEqual(sparkCloses(undefined), []);
 }
 console.log("v17 home ok");
+
+// ── v19: 미국장 주도섹터 ──
+import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, kstStamp, legendText, sectorColor, splitColumns, usSessionForKstRun, FALLBACK_SECTOR, SECTOR_COLORS } from "../src/lib/us-sectors/format.ts";
+{
+  // 원화 억·조
+  assert.equal(fmtKrwBig(1_226e8), "1,226억");
+  assert.equal(fmtKrwBig(2.7e12), "2.7조");
+  assert.equal(fmtKrwBig(57.94e12), "57.9조");
+  assert.equal(fmtKrwBig(9_999.6e8), "1.0조");
+  assert.equal(fmtKrwBig(0.3e8), "1억");
+  assert.equal(fmtKrwBig(null), "-");
+  assert.equal(fmtUsPct(7), "+7.0%");
+  assert.equal(fmtUsPct(-5.64), "-5.6%");
+  assert.equal(fmtUsPct(0.01), "0.0%");
+  assert.equal(fmtUsPct(2.345, 2), "+2.35%");
+  assert.equal(fmtUsd(93.84), "$93.84");
+  assert.equal(fmtUsd(326.5), "$326.5");
+  assert.equal(fmtUsd(4), "$4");
+  assert.equal(fmtUsd(0.5123), "$0.5123");
+  // 기준 시각(KST)
+  assert.equal(kstStamp("2026-12-12T06:00:00+09:00"), "12/12 06:00");
+  assert.equal(kstStamp("2026-07-10T20:00:00Z"), "07/11 05:00");
+  // 누적바 합 = 항목 수, 범례 숫자와 같다
+  const items = [
+    ...Array.from({ length: 7 }, () => ({ sector: "반도체" })),
+    ...Array.from({ length: 2 }, () => ({ sector: "소프트웨어" })),
+    { sector: "바이오" },
+    ...Array.from({ length: 10 }, (_, i) => ({ sector: i % 2 ? "지수" : FALLBACK_SECTOR })),
+  ];
+  const counts = countSectors(items);
+  assert.equal(counts.reduce((a, c) => a + c.count, 0), 20);
+  assert.deepEqual(counts.map((c) => c.sector), ["반도체", FALLBACK_SECTOR, "지수", "소프트웨어", "바이오"]);
+  assert.equal(legendText(counts), "반도체 7 · 기타 5 · 지수 5 · 소프트웨어 2 · 바이오 1");
+  // 매핑에 없는 섹터 이름은 '기타' 색
+  assert.equal(sectorColor("새로운섹터"), SECTOR_COLORS[FALLBACK_SECTOR]);
+  // 2열: 1~10 / 11~20
+  const [l, r] = splitColumns(Array.from({ length: 20 }, (_, i) => i + 1));
+  assert.deepEqual([l[0], l[9], r[0], r[9]], [1, 10, 11, 20]);
+  // 섹터 막대: 하락이 없으면 기준선 왼쪽 끝, 하락은 기준선에서 왼쪽으로
+  const allUp = divergingBars([2.35, 1.0, 0]);
+  assert.equal(allUp.zero, 0);
+  assert.equal(allUp.bars[0].width, 1);
+  const mixed = divergingBars([3, -1]);
+  assert.equal(mixed.zero, 0.25);
+  assert.deepEqual(mixed.bars[1], { left: 0, width: 0.25, up: false });
+  assert.deepEqual(mixed.bars[0], { left: 0.25, width: 0.75, up: true });
+  // 07:00 KST 갱신: 전날(뉴욕) 세션, 미국 휴장일·주말이면 건너뜀
+  assert.deepEqual(usSessionForKstRun("2026-12-15", usHoliday), { session: "2026-12-14", skip: null });
+  assert.deepEqual(usSessionForKstRun("2026-12-26", usHoliday), { session: "2026-12-25", skip: usHoliday("2026-12-25") });
+  assert.ok(usSessionForKstRun("2026-12-26", usHoliday).skip);
+  assert.equal(usSessionForKstRun("2026-12-14", usHoliday).skip, "주말");
+  assert.equal(usSessionForKstRun("2027-01-01", usHoliday).session, "2026-12-31");
+}
+console.log("v19 us-sectors ok");
