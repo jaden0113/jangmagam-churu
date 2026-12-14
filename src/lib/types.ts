@@ -69,6 +69,57 @@ export type BriefData = {
     items: { name: string; nameEn: string; date: string; time: string; timezone: string }[];
   };
   quoteOrder: string[];
+  /** 차트 기술적 분석. 예전 브리프에는 없다. */
+  technical?: TechnicalReport;
+};
+
+export type TechnicalLevel = {
+  price: number;
+  priceText: string;
+  basis: string;
+  date: string;
+};
+
+export type TechnicalTicker = {
+  id: string;
+  name: string;
+  market: "KR" | "US";
+  kind?: "index" | "krw" | "usd";
+  ok: boolean;
+  source: "pykrx" | "yfinance" | "naver" | null;
+  adjusted?: boolean | null;
+  asOf: string | null;
+  asOfText?: string;
+  message: string | null;
+  closeText?: string;
+  stack?: string;
+  rsiText?: string;
+  rsiZone?: string;
+  trend?: "up" | "down" | "sideways";
+  trendLabel?: string;
+  alignment?: "match" | "mixed";
+  alignmentLabel?: string;
+  text?: string;
+  watchText?: string;
+  macd?: { histogramText: string };
+  bollinger?: { pctBText: string; state: string };
+  volume?: { ratioText: string; state: string } | null;
+  support?: TechnicalLevel | null;
+  resistance?: TechnicalLevel | null;
+};
+
+export type TechnicalReport = {
+  asOf: string;
+  disclaimer: string;
+  strongest: {
+    id: string | null;
+    name: string | null;
+    kind: string | null;
+    score: number;
+    date: string | null;
+    text: string;
+  };
+  tickers: TechnicalTicker[];
 };
 
 export type BriefMeta = {

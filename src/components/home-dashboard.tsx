@@ -7,6 +7,7 @@ import { tone } from "@/lib/format";
 import { BriefArticleCharts, OriginalCharts } from "./brief-article";
 import { HashSection } from "./hash-section";
 import { ChurIcon } from "./me/chur-icon";
+import { TechnicalSection } from "./technical-section";
 
 function signOf(quote: Quote) {
   if (quote.change > 0 || quote.changePct > 0) return 1;
@@ -107,6 +108,8 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
           );
         })}
       </div>
+
+      <TechnicalSection technical={brief.data.technical} />
 
       <h2 className="mt-6 font-serif text-xl font-bold leading-snug">{brief.title}</h2>
 
