@@ -573,3 +573,207 @@ import { firstInsightSentence, moodFromKospi, sparkCloses, splitBrief, KOSPI_MOO
   assert.deepEqual(sparkCloses(undefined), []);
 }
 console.log("v17 home ok");
+
+// ── v19: 미국장 주도섹터 ──
+import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, kstStamp, legendText, sectorColor, splitColumns, usSessionForKstRun, FALLBACK_SECTOR, SECTOR_COLORS } from "../src/lib/us-sectors/format.ts";
+{
+  // 원화 억·조
+  assert.equal(fmtKrwBig(1_226e8), "1,226억");
+  assert.equal(fmtKrwBig(2.7e12), "2.7조");
+  assert.equal(fmtKrwBig(57.94e12), "57.9조");
+  assert.equal(fmtKrwBig(9_999.6e8), "1.0조");
+  assert.equal(fmtKrwBig(0.3e8), "1억");
+  assert.equal(fmtKrwBig(null), "-");
+  assert.equal(fmtUsPct(7), "+7.0%");
+  assert.equal(fmtUsPct(-5.64), "-5.6%");
+  assert.equal(fmtUsPct(0.01), "0.0%");
+  assert.equal(fmtUsPct(2.345, 2), "+2.35%");
+  assert.equal(fmtUsd(93.84), "$93.84");
+  assert.equal(fmtUsd(326.5), "$326.5");
+  assert.equal(fmtUsd(4), "$4");
+  assert.equal(fmtUsd(0.5123), "$0.5123");
+  // 기준 시각(KST)
+  assert.equal(kstStamp("2026-12-12T06:00:00+09:00"), "12/12 06:00");
+  assert.equal(kstStamp("2026-07-10T20:00:00Z"), "07/11 05:00");
+  // 누적바 합 = 항목 수, 범례 숫자와 같다
+  const items = [
+    ...Array.from({ length: 7 }, () => ({ sector: "반도체" })),
+    ...Array.from({ length: 2 }, () => ({ sector: "소프트웨어" })),
+    { sector: "바이오" },
+    ...Array.from({ length: 10 }, (_, i) => ({ sector: i % 2 ? "지수" : FALLBACK_SECTOR })),
+  ];
+  const counts = countSectors(items);
+  assert.equal(counts.reduce((a, c) => a + c.count, 0), 20);
+  assert.deepEqual(counts.map((c) => c.sector), ["반도체", FALLBACK_SECTOR, "지수", "소프트웨어", "바이오"]);
+  assert.equal(legendText(counts), "반도체 7 · 기타 5 · 지수 5 · 소프트웨어 2 · 바이오 1");
+  // 매핑에 없는 섹터 이름은 '기타' 색
+  assert.equal(sectorColor("새로운섹터"), SECTOR_COLORS[FALLBACK_SECTOR]);
+  // 2열: 1~10 / 11~20
+  const [l, r] = splitColumns(Array.from({ length: 20 }, (_, i) => i + 1));
+  assert.deepEqual([l[0], l[9], r[0], r[9]], [1, 10, 11, 20]);
+  // 섹터 막대: 하락이 없으면 기준선 왼쪽 끝, 하락은 기준선에서 왼쪽으로
+  const allUp = divergingBars([2.35, 1.0, 0]);
+  assert.equal(allUp.zero, 0);
+  assert.equal(allUp.bars[0].width, 1);
+  const mixed = divergingBars([3, -1]);
+  assert.equal(mixed.zero, 0.25);
+  assert.deepEqual(mixed.bars[1], { left: 0, width: 0.25, up: false });
+  assert.deepEqual(mixed.bars[0], { left: 0.25, width: 0.75, up: true });
+  // 07:00 KST 갱신: 전날(뉴욕) 세션, 미국 휴장일·주말이면 건너뜀
+  assert.deepEqual(usSessionForKstRun("2026-12-15", usHoliday), { session: "2026-12-14", skip: null });
+  assert.deepEqual(usSessionForKstRun("2026-12-26", usHoliday), { session: "2026-12-25", skip: usHoliday("2026-12-25") });
+  assert.ok(usSessionForKstRun("2026-12-26", usHoliday).skip);
+  assert.equal(usSessionForKstRun("2026-12-14", usHoliday).skip, "주말");
+  assert.equal(usSessionForKstRun("2027-01-01", usHoliday).session, "2026-12-31");
+}
+console.log("v19 us-sectors ok");
+
+// v19 수정 1회차: 외부 /api/cron 의 미국장 작업 규칙, 표시 이름 다시 입히기
+{
+  const { kstClock, planUsJob, parseCronJob } = await import("../src/lib/us-sectors/schedule.ts");
+  const { applyKoNames, koNamesFromMap } = await import("../src/lib/us-sectors/names.ts");
+  const { readFileSync } = await import("node:fs");
+
+  // KST 변환: UTC 로 줘도 서울 날짜·시각·요일
+  assert.deepEqual(kstClock(new Date("2026-12-14T22:00:00Z")), { date: "2026-12-15", hhmm: "07:00", weekday: 2 });
+  assert.deepEqual(kstClock(new Date("2026-12-15T15:05:00Z")), { date: "2026-12-16", hhmm: "00:05", weekday: 3 });
+
+  const plan = (iso: string) => planUsJob(kstClock(new Date(iso)), usHoliday);
+  // 07:00 전에는 만들지 않는다(06:59 KST = 전날 21:59 UTC)
+  assert.equal(plan("2026-12-14T21:59:00Z").run, false);
+  assert.equal((plan("2026-12-14T21:59:00Z") as { reason: string }).reason, "before_window");
+  // 07:00, 재시도 07:30·08:30, 그 뒤(16:30)에도 대상 세션은 전날(뉴욕)
+  for (const iso of ["2026-12-14T22:00:00Z", "2026-12-14T22:30:00Z", "2026-12-14T23:30:00Z", "2026-12-15T07:30:00Z"]) {
+    assert.deepEqual(plan(iso), { run: true, kstDate: "2026-12-15", hhmm: kstClock(new Date(iso)).hhmm, session: "2026-12-14" });
+  }
+  // 미국 휴장일(크리스마스 2026-12-25 세션 → 12-26 KST 아침)은 건너뜀
+  const xmas = plan("2026-12-25T22:00:00Z");
+  assert.equal(xmas.run, false);
+  assert.equal((xmas as { reason: string }).reason, "holiday");
+  assert.equal((xmas as { holiday: string }).holiday, "크리스마스");
+  // 월요일 아침(KST)은 일요일 세션이라 건너뜀, 일요일 아침은 토요일 세션
+  assert.equal((plan("2026-12-13T22:30:00Z") as { holiday?: string }).holiday, "주말");
+  assert.equal((plan("2026-12-12T22:30:00Z") as { holiday?: string }).holiday, "주말");
+  // 토요일 아침(금요일 세션)은 만든다
+  assert.equal(plan("2026-12-18T22:00:00Z").run, true);
+
+  assert.equal(parseCronJob(null), "both");
+  assert.equal(parseCronJob(""), "both");
+  assert.equal(parseCronJob("both"), "both");
+  assert.equal(parseCronJob("us"), "us");
+  assert.equal(parseCronJob("kr"), "kr");
+  assert.equal(parseCronJob("US"), null);
+  assert.equal(parseCronJob("all"), null);
+
+  // 실제 매핑: ETF 91개 모두 한글 이름, 예시 이름
+  const mapping = JSON.parse(readFileSync(new URL("../pipeline/us_sector_map.json", import.meta.url), "utf8"));
+  const universe = JSON.parse(readFileSync(new URL("../pipeline/us_universe.json", import.meta.url), "utf8")) as { tickers: { symbol: string; groups: string[] }[] };
+  const names = koNamesFromMap(mapping);
+  const etfs = universe.tickers.filter((t) => t.groups.includes("etf") || t.groups.includes("leveraged"));
+  assert.equal(etfs.length, 91);
+  assert.deepEqual(etfs.filter((t) => !names[t.symbol]).map((t) => t.symbol), []);
+  assert.equal(names.SPY, "S&P 500 ETF");
+  assert.equal(names.QQQ, "나스닥100 ETF");
+  assert.equal(names.SCO, "원유 숏2배");
+  // 저장된 파일의 옛 이름을 화면에서 최신 한글 이름으로 바꾼다. 매핑 없는 종목은 그대로.
+  const row = (symbol: string, name: string, hasKo: boolean) => ({ rank: 1, symbol, name, nameEn: name, hasKo, sector: "지수", mapped: true, close: 1, prevClose: 1, changePct: 0, volume: 1, valueUsd: 1, valueKrw: 1, isEtf: true });
+  const stored = {
+    session: "2026-12-11",
+    valueTop: { basis: "", sectors: [], items: [row("SPY", "SPDR S&P 500", true), row("IVV", "iShares Core S&P 500 ETF", false)] },
+    gainers: { basis: "", minValueUsd: 0, sectors: [], items: [row("SCO", "ProShares UltraShort Bloomberg Crude Oil", false), row("FLEX", "Flex Ltd.", false)] },
+  } as unknown as Parameters<typeof applyKoNames>[0];
+  const shown = applyKoNames(stored, names);
+  assert.deepEqual(shown.valueTop.items.map((r) => r.name), ["S&P 500 ETF", "S&P 500 ETF"]);
+  assert.deepEqual(shown.gainers.items.map((r) => [r.name, r.hasKo]), [["원유 숏2배", true], ["Flex Ltd.", false]]);
+  assert.equal(stored.gainers.items[0].name, "ProShares UltraShort Bloomberg Crude Oil"); // 원본은 바꾸지 않는다
+  assert.equal(applyKoNames(stored, {}), stored);
+  assert.deepEqual(koNamesFromMap(null), {});
+}
+console.log("v19 rev1 cron/names ok");
+
+// v19 수정 2회차: /api/cron 분기·상태 코드, 프로세스 간 파일 잠금
+{
+  const { parseCronJob, cronPlan, cronStatus } = await import("../src/lib/us-sectors/schedule.ts");
+  const { acquireFileLock, pidAlive } = await import("../src/lib/us-sectors/lock.ts");
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { spawn } = await import("node:child_process");
+  const { readFileSync } = await import("node:fs");
+
+  // 분기: 기본(없음)·both = 한국 + 미국, kr = 한국만, us = 미국만, 모르는 값은 null(400)
+  const branch = (q: string | null) => {
+    const job = parseCronJob(q);
+    return job === null ? null : cronPlan(job);
+  };
+  assert.deepEqual(branch(null), { runKr: true, runUs: true, usOnly: false, runUsOnlyIfKrStatus: 200 });
+  assert.deepEqual(branch("both"), branch(null));
+  assert.deepEqual(branch("kr"), { runKr: true, runUs: false, usOnly: false, runUsOnlyIfKrStatus: 200 });
+  assert.deepEqual(branch("us"), { runKr: false, runUs: true, usOnly: true, runUsOnlyIfKrStatus: 200 });
+  assert.equal(branch("foo"), null);
+  // 상태 코드: both/기본/kr 은 한국 결과만, 미국장 실패는 상태에 반영하지 않는다. us 는 미국장 실패면 500.
+  for (const job of ["both", "kr"] as const) {
+    assert.equal(cronStatus(job, 200, false), 200);
+    assert.equal(cronStatus(job, 200, true), 200);
+    assert.equal(cronStatus(job, 500, true), 500);
+  }
+  assert.equal(cronStatus("us", null, false), 500);
+  assert.equal(cronStatus("us", null, true), 200);
+  // route.ts 가 이 규칙을 쓰는지
+  const route = readFileSync(new URL("../src/app/api/cron/route.ts", import.meta.url), "utf8");
+  assert.ok(route.includes("cronPlan(job)") && route.includes("cronStatus(job, kr.status, us.ok)") && route.includes("cronStatus(job, null, us.ok)"));
+  assert.ok(!route.includes("us.ok ? 200 : 500 }), { status: us.ok"));
+  assert.ok(route.includes("status: 401"), "인증 실패는 그대로 401");
+
+  // 파일 잠금
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "us-lock-"));
+  const file = path.join(dir, ".us-sectors.lock");
+  const first = await acquireFileLock(file);
+  assert.ok(first, "첫 잠금은 잡혀야 한다");
+  assert.equal(await acquireFileLock(file), null, "잡혀 있는 동안 두 번째 잠금은 실패");
+  // 다른 프로세스에서도 실패해야 한다
+  const child = (code: string) => new Promise<string>((resolve) => {
+    const c = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    c.stdout.on("data", (d) => (out += d));
+    c.on("close", () => resolve(out.trim()));
+  });
+  const lockUrl = new URL("../src/lib/us-sectors/lock.ts", import.meta.url).href;
+  assert.equal(await child(`import("${lockUrl}").then(async (m) => console.log((await m.acquireFileLock(${JSON.stringify(file)})) ? "got" : "busy"))`), "busy");
+  await first!.release();
+  const again = await acquireFileLock(file);
+  assert.ok(again, "풀린 뒤에는 다시 잡힌다");
+  await again!.release();
+  assert.equal(await fs.stat(file).catch(() => null), null, "풀면 잠금 파일이 없어진다");
+
+  // 남은 잠금 1: 주인 프로세스가 죽음
+  const deadPid = await new Promise<number>((resolve) => {
+    const c = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+    c.on("close", () => resolve(c.pid!));
+  });
+  assert.equal(pidAlive(deadPid), false);
+  await fs.writeFile(file, JSON.stringify({ pid: deadPid, at: Date.now(), id: "dead" }));
+  const recovered = await acquireFileLock(file);
+  assert.ok(recovered, "죽은 프로세스의 잠금은 다시 잡는다");
+  // 이전 주인이 뒤늦게 release 해도 새 잠금은 지우지 않는다
+  await recovered!.release();
+
+  // 남은 잠금 2: 살아 있어도 너무 오래됨(10분 초과)
+  await fs.writeFile(file, JSON.stringify({ pid: process.pid, at: Date.now() - 11 * 60_000, id: "old" }));
+  const old = await acquireFileLock(file);
+  assert.ok(old, "오래된 잠금은 다시 잡는다");
+  // 살아 있고 최근인 잠금은 그대로 둔다
+  assert.equal(await acquireFileLock(file), null);
+  await old!.release();
+
+  // 내용이 깨진 잠금: 최근이면 유지, 오래되면 회수
+  await fs.writeFile(file, "");
+  assert.equal(await acquireFileLock(file), null);
+  const past = new Date(Date.now() - 20 * 60_000);
+  await fs.utimes(file, past, past);
+  const broken = await acquireFileLock(file);
+  assert.ok(broken);
+  await broken!.release();
+  await fs.rm(dir, { recursive: true, force: true });
+}
+console.log("v19 rev2 cron/lock ok");

@@ -241,3 +241,53 @@ export async function runInsights(): Promise<FutureResult> {
     });
   });
 }
+
+export type UsSectorsResult = { ok: boolean; code: number; reason?: string; session?: string; message: string; stderr: string };
+
+/**
+ * 미국장 주도섹터 자료(DATA_DIR/us-sectors/<세션>.json)를 만든다(pipeline/us_sectors.py). 최대 4분.
+ * session 을 주면 그 미국 세션(뉴욕 날짜), 없으면 가장 최근에 끝난 정규장. 휴장일이면 code 2 로 아무것도 쓰지 않는다.
+ */
+export async function runUsSectors(session?: string): Promise<UsSectorsResult> {
+  const bin = pythonBin();
+  const script = path.join(repoRoot(), "pipeline/us_sectors.py");
+  if (!existsSync(bin) || !existsSync(script)) return { ok: false, code: 1, message: "파이썬 또는 us_sectors.py가 없습니다.", stderr: "" };
+  const args = [script, "--out", path.join(dataRoot(), "us-sectors"), "--briefs", briefsRoot()];
+  if (session) args.push("--date", session);
+  return await new Promise((resolve) => {
+    const child = spawn(bin, args, { cwd: repoRoot() });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => child.kill("SIGKILL"), 240_000);
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      resolve({ ok: false, code: 1, message: error.message, stderr });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      const line = stdout.trim().split("\n").filter((row) => row.startsWith("{")).pop();
+      let payload: { ok?: boolean; reason?: string; message?: string; session?: string; received?: number; total?: number } = {};
+      try {
+        payload = line ? JSON.parse(line) : {};
+      } catch {
+        payload = {};
+      }
+      const exit = code ?? 1;
+      const ok = exit === 0 && payload.ok === true;
+      resolve({
+        ok,
+        code: exit,
+        reason: payload.reason,
+        session: payload.session,
+        message: ok ? `미국장 ${payload.session} 저장 (${payload.received}/${payload.total}종목)` : payload.message || "미국장 자료 생성에 실패했습니다.",
+        stderr: stderr.trim().split("\n").slice(-6).join("\n"),
+      });
+    });
+  });
+}

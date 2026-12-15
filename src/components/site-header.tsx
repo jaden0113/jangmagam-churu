@@ -4,6 +4,7 @@ import { ThemeToggle } from "./theme-toggle";
 const LINKS = [
   { href: "/me", label: "홈" },
   { href: "/now", label: "츄르" },
+  { href: "/us", label: "미국장" },
   { href: "/me/holdings", label: "내 자산" },
   { href: "/archive", label: "지난 마감" },
 ];

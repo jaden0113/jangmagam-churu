@@ -43,6 +43,7 @@ Add or update tests when you change FX merge rules, US-session capping, or UI la
 - `pipeline/insights.py` — “so what matters” section; must use the same capped US data as the brief.
 - `pipeline/future.py`, `pipeline/macro_events.py`, `pipeline/bok.py` — Future tab / US calendar / Bank of Korea monthly card.
 - `pipeline/market_calendar.py` + `pipeline/market_holidays.json` — KRX/NYSE holidays (2024–2027).
+- `pipeline/us_sectors.py` — US “주도섹터” tab (`/us`): trading-value top 20, gainers (≥ $50M traded) top 20, 19 sector ETFs, written to `data/us-sectors/<NY session>.json`. Universe `pipeline/us_universe.json` (rebuild with `pipeline/make_us_universe.py`), sector/Korean-name map `pipeline/us_sector_map.json` (no mapping → “기타” + English name; never invent Korean names). The scheduler runs it Tue–Sat 07:00 KST for the previous NY session and skips NYSE holidays. `pipeline/verify_us_sectors.py --file …` prints the Yahoo comparison table for PRs.
 - `pipeline/run.sh` — entrypoint used by the scheduler and `/admin`.
 - `src/lib/market/*`, `src/lib/fx-*.ts`, `src/app/api/now`, `src/app/api/fx` — live Now tab and FX API (Hana Bank quotes, business-day merge).
 - `docker/entrypoint.sh` + `docker/seed-briefs/` — first boot copies the sample 2026-11-27 brief into an empty `/data` volume. Persistent holdings and push data live only on that volume.

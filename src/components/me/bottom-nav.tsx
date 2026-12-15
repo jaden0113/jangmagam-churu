@@ -3,15 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Home, Wallet } from "lucide-react";
+import { ChartColumnIncreasing, Home, Wallet } from "lucide-react";
 import { ChurIcon } from "./chur-icon";
 
-// 하단 탭은 정확히 3개. 츄르 안에서 과거·현재·미래는 위쪽 세그먼트 탭(FrameTabs)으로 오간다.
+// 하단 탭은 4개(홈 / 츄르 / 미국장 / 내 자산). 츄르 안에서 과거·현재·미래는 위쪽 세그먼트 탭(FrameTabs)으로 오간다.
 // 츄르는 /now(현재)가 기본이며, 세 시점 화면과 /chur(바로가기)에서 활성으로 보인다.
 // 내 자산에는 보유·관심·매매 기록·알림 설정·신호 정확도가 모두 들어 있다(AssetNav 로 오간다).
 export const TABS = [
   { href: "/me", label: "홈", icon: Home, match: ["/me"], exact: true },
   { href: "/now", label: "츄르", icon: ChurIcon, special: true, match: ["/chur", "/past", "/now", "/future", "/brief", "/archive"], badge: true },
+  { href: "/us", label: "미국장", icon: ChartColumnIncreasing, match: ["/us"] },
   { href: "/me/holdings", label: "내 자산", icon: Wallet, match: ["/me/holdings", "/me/watchlist", "/me/journal", "/me/settings", "/me/signals"] },
 ] as const;
 
@@ -63,7 +64,7 @@ export function BottomNav() {
       className="relative z-40 shrink-0 border-t border-border bg-background"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
-      <ul className="mx-auto grid max-w-xl grid-cols-3">
+      <ul className="mx-auto grid max-w-xl grid-cols-4">
         {TABS.map((tab) => {
           const exact = "exact" in tab && tab.exact;
           const active = tab.match.some((m) => (exact ? pathname === m : pathname === m || pathname.startsWith(`${m}/`)));
