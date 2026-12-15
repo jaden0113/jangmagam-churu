@@ -13,7 +13,7 @@ function chipStyle(sector: string): CSSProperties {
   };
 }
 
-/** 섹터 색 칩. 안의 글자는 기본 글자색(다크·밝게 모두 AA 대비). 넘치면 칩 안에서만 말줄임. */
+/** 섹터 색 칩. 안의 글자는 기본 글자색(다크·밝게 모두 AA 대비). 넘치면 칩 안에서만 말줄임(ETF 는 짧은 한글 이름이라 보통 넘치지 않는다). */
 function SectorChip({ sector, children, className = "" }: { sector: string; children: React.ReactNode; className?: string }) {
   return (
     <span className={`inline-block max-w-full truncate rounded-md px-1.5 align-middle text-foreground ${className}`} style={chipStyle(sector)}>
@@ -67,7 +67,7 @@ function ValueCell({ row }: { row: UsStockRow }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1">
           <div className="min-w-0 flex-1">
-            <SectorChip sector={row.sector} className="text-[13px] font-semibold leading-6">
+            <SectorChip sector={row.sector} className="px-0.5! text-[11.5px] font-semibold leading-6">
               {row.name}
             </SectorChip>
           </div>
@@ -86,8 +86,10 @@ function GainerRow({ row }: { row: UsStockRow }) {
     <li className="flex items-center gap-2 py-2.5" data-symbol={row.symbol}>
       <span className="w-5 shrink-0 text-center text-sm font-semibold tabular-nums text-muted-foreground">{row.rank}</span>
       <div className="min-w-0 flex-1">
-        <p className="break-keep text-[15px] font-semibold leading-5 [overflow-wrap:anywhere]">
-          {row.name} <span className="text-xs font-normal text-muted-foreground">{row.symbol}</span>
+        {/* 이름은 한 줄로 두고 넘치면 말줄임. 티커는 줄이지 않고 옆에 둔다. */}
+        <p className="flex min-w-0 items-baseline gap-1 text-[15px] font-semibold leading-5" title={row.nameEn && row.nameEn !== row.name ? row.nameEn : undefined}>
+          <span className="min-w-0 truncate">{row.name}</span>
+          <span className="shrink-0 text-xs font-normal text-muted-foreground">{row.symbol}</span>
         </p>
         <p className="mt-1 flex min-w-0 items-center gap-1.5">
           <SectorChip sector={row.sector} className="text-[11.5px] leading-5">
@@ -168,13 +170,13 @@ export function UsSectorsView({ data }: { data: UsSectorsData | null }) {
         {data.earlyClose ? <span className="text-muted-foreground">· 조기 폐장({data.earlyClose})</span> : null}
       </div>
 
-      <section className="mt-3 scroll-mt-4 rounded-2xl border border-border bg-card px-2.5 py-3.5" aria-labelledby="us-value">
+      <section className="mt-3 scroll-mt-4 rounded-2xl border border-border bg-card px-1.5 py-3.5" aria-labelledby="us-value">
         <div className="px-1">
           <BlockHead id="us-value" title="거래대금 상위 Top 20" basis={data.valueTop?.basis || "거래대금 기준"} />
           <SectorBar counts={valueCounts} total={valueItems.length} />
         </div>
         {valueItems.length ? (
-          <div className="mt-2 grid grid-cols-2 gap-x-2">
+          <div className="mt-2 grid grid-cols-2 gap-x-1">
             {[left, right].map((col, i) => (
               <ol key={i} className="min-w-0 divide-y divide-border/70">
                 {col.map((row) => (

@@ -60,6 +60,22 @@ class ClassifyTest(unittest.TestCase):
         self.assertGreaterEqual(sum(1 for t in universe["tickers"] if "sp500" in t["groups"]), 490)
         self.assertGreaterEqual(sum(1 for t in universe["tickers"] if "ndx100" in t["groups"]), 95)
 
+    def test_every_etf_has_short_korean_name(self):
+        # v19 수정 1회차: 칩에서 잘리던 ETF 영문 이름을 짧은 한글 이름으로 바꾼다.
+        mapping = us_sectors.load_json(us_sectors.MAP_FILE)
+        universe = us_sectors.load_json(us_sectors.UNIVERSE_FILE)
+        etfs = [t for t in universe["tickers"] if {"etf", "leveraged"} & set(t["groups"])]
+        self.assertEqual(len(etfs), 91)
+        missing = [t["symbol"] for t in etfs if not ((mapping["tickers"].get(t["symbol"]) or {}).get("ko"))]
+        self.assertEqual(missing, [])
+        names = {t["symbol"]: us_sectors.classify(t, mapping)["name"] for t in etfs}
+        self.assertEqual(names["SPY"], "S&P 500 ETF")
+        self.assertEqual(names["QQQ"], "나스닥100 ETF")
+        self.assertEqual(names["SCO"], "원유 숏2배")
+        # 칩(360px 2열)에 들어가도록 한글 이름은 짧게 둔다.
+        too_long = {s: n for s, n in names.items() if len(n) > 12}
+        self.assertEqual(too_long, {})
+
 
 class SessionTest(unittest.TestCase):
     def test_latest_closed_session_winter(self):

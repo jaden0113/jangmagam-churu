@@ -627,3 +627,66 @@ import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, kstStamp, leg
   assert.equal(usSessionForKstRun("2027-01-01", usHoliday).session, "2026-12-31");
 }
 console.log("v19 us-sectors ok");
+
+// v19 수정 1회차: 외부 /api/cron 의 미국장 작업 규칙, 표시 이름 다시 입히기
+{
+  const { kstClock, planUsJob, parseCronJob } = await import("../src/lib/us-sectors/schedule.ts");
+  const { applyKoNames, koNamesFromMap } = await import("../src/lib/us-sectors/names.ts");
+  const { readFileSync } = await import("node:fs");
+
+  // KST 변환: UTC 로 줘도 서울 날짜·시각·요일
+  assert.deepEqual(kstClock(new Date("2026-12-14T22:00:00Z")), { date: "2026-12-15", hhmm: "07:00", weekday: 2 });
+  assert.deepEqual(kstClock(new Date("2026-12-15T15:05:00Z")), { date: "2026-12-16", hhmm: "00:05", weekday: 3 });
+
+  const plan = (iso: string) => planUsJob(kstClock(new Date(iso)), usHoliday);
+  // 07:00 전에는 만들지 않는다(06:59 KST = 전날 21:59 UTC)
+  assert.equal(plan("2026-12-14T21:59:00Z").run, false);
+  assert.equal((plan("2026-12-14T21:59:00Z") as { reason: string }).reason, "before_window");
+  // 07:00, 재시도 07:30·08:30, 그 뒤(16:30)에도 대상 세션은 전날(뉴욕)
+  for (const iso of ["2026-12-14T22:00:00Z", "2026-12-14T22:30:00Z", "2026-12-14T23:30:00Z", "2026-12-15T07:30:00Z"]) {
+    assert.deepEqual(plan(iso), { run: true, kstDate: "2026-12-15", hhmm: kstClock(new Date(iso)).hhmm, session: "2026-12-14" });
+  }
+  // 미국 휴장일(크리스마스 2026-12-25 세션 → 12-26 KST 아침)은 건너뜀
+  const xmas = plan("2026-12-25T22:00:00Z");
+  assert.equal(xmas.run, false);
+  assert.equal((xmas as { reason: string }).reason, "holiday");
+  assert.equal((xmas as { holiday: string }).holiday, "크리스마스");
+  // 월요일 아침(KST)은 일요일 세션이라 건너뜀, 일요일 아침은 토요일 세션
+  assert.equal((plan("2026-12-13T22:30:00Z") as { holiday?: string }).holiday, "주말");
+  assert.equal((plan("2026-12-12T22:30:00Z") as { holiday?: string }).holiday, "주말");
+  // 토요일 아침(금요일 세션)은 만든다
+  assert.equal(plan("2026-12-18T22:00:00Z").run, true);
+
+  assert.equal(parseCronJob(null), "both");
+  assert.equal(parseCronJob(""), "both");
+  assert.equal(parseCronJob("both"), "both");
+  assert.equal(parseCronJob("us"), "us");
+  assert.equal(parseCronJob("kr"), "kr");
+  assert.equal(parseCronJob("US"), null);
+  assert.equal(parseCronJob("all"), null);
+
+  // 실제 매핑: ETF 91개 모두 한글 이름, 예시 이름
+  const mapping = JSON.parse(readFileSync(new URL("../pipeline/us_sector_map.json", import.meta.url), "utf8"));
+  const universe = JSON.parse(readFileSync(new URL("../pipeline/us_universe.json", import.meta.url), "utf8")) as { tickers: { symbol: string; groups: string[] }[] };
+  const names = koNamesFromMap(mapping);
+  const etfs = universe.tickers.filter((t) => t.groups.includes("etf") || t.groups.includes("leveraged"));
+  assert.equal(etfs.length, 91);
+  assert.deepEqual(etfs.filter((t) => !names[t.symbol]).map((t) => t.symbol), []);
+  assert.equal(names.SPY, "S&P 500 ETF");
+  assert.equal(names.QQQ, "나스닥100 ETF");
+  assert.equal(names.SCO, "원유 숏2배");
+  // 저장된 파일의 옛 이름을 화면에서 최신 한글 이름으로 바꾼다. 매핑 없는 종목은 그대로.
+  const row = (symbol: string, name: string, hasKo: boolean) => ({ rank: 1, symbol, name, nameEn: name, hasKo, sector: "지수", mapped: true, close: 1, prevClose: 1, changePct: 0, volume: 1, valueUsd: 1, valueKrw: 1, isEtf: true });
+  const stored = {
+    session: "2026-12-11",
+    valueTop: { basis: "", sectors: [], items: [row("SPY", "SPDR S&P 500", true), row("IVV", "iShares Core S&P 500 ETF", false)] },
+    gainers: { basis: "", minValueUsd: 0, sectors: [], items: [row("SCO", "ProShares UltraShort Bloomberg Crude Oil", false), row("FLEX", "Flex Ltd.", false)] },
+  } as unknown as Parameters<typeof applyKoNames>[0];
+  const shown = applyKoNames(stored, names);
+  assert.deepEqual(shown.valueTop.items.map((r) => r.name), ["S&P 500 ETF", "S&P 500 ETF"]);
+  assert.deepEqual(shown.gainers.items.map((r) => [r.name, r.hasKo]), [["원유 숏2배", true], ["Flex Ltd.", false]]);
+  assert.equal(stored.gainers.items[0].name, "ProShares UltraShort Bloomberg Crude Oil"); // 원본은 바꾸지 않는다
+  assert.equal(applyKoNames(stored, {}), stored);
+  assert.deepEqual(koNamesFromMap(null), {});
+}
+console.log("v19 rev1 cron/names ok");

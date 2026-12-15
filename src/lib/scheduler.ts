@@ -1,6 +1,6 @@
 import cron from "node-cron";
 import { readBrief } from "./briefs";
-import { logScheduler, runFuture, runInsights, runMacro, runPipeline, runUsSectors, runVerifyClose } from "./pipeline";
+import { logScheduler, runFuture, runInsights, runMacro, runPipeline, runVerifyClose } from "./pipeline";
 import { fxAction, fxDetail } from "./fx-check";
 import { insightsFile } from "./insights/data";
 import { krSession, usSession } from "./market/session";
@@ -11,9 +11,8 @@ import { macroFile } from "./macro/data";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { briefsRoot, seoulToday } from "./paths";
-import { krHoliday, usHoliday } from "./market/calendar";
-import { usSessionForKstRun } from "./us-sectors/format";
-import { usSectorsFile } from "./us-sectors/data";
+import { krHoliday } from "./market/calendar";
+import { ensureUsSectors } from "./us-sectors/job";
 import { takeSnapshot, todaySnapshotExists } from "./backup";
 import { readFile } from "node:fs/promises";
 
@@ -221,31 +220,6 @@ export async function ensureInsights(reason: string, force = false) {
     await logScheduler(`인사이트 예외 ${String(error).slice(0, 160)}`).catch(() => undefined);
   } finally {
     insightsRunning = false;
-  }
-}
-
-let usSectorsRunning = false;
-
-/**
- * 미국장 주도섹터: 미국 정규장이 끝난 뒤(겨울 06:00, 서머타임 05:00 KST) 07:00 KST 에 전날(뉴욕) 세션 자료를 한 번 만든다.
- * 그 세션이 미국 휴장일(주말 포함)이면 건너뛰고, 이미 파일이 있으면 다시 받지 않는다. 장중 갱신은 하지 않는다.
- */
-export async function ensureUsSectors(reason: string) {
-  if (usSectorsRunning) return;
-  const { session, skip } = usSessionForKstRun(seoulToday(), usHoliday);
-  if (skip) {
-    await logScheduler(`${reason} 미국장 ${session} 휴장(${skip})이라 주도섹터를 만들지 않습니다.`);
-    return;
-  }
-  if (existsSync(usSectorsFile(session))) return;
-  usSectorsRunning = true;
-  try {
-    const result = await runUsSectors(session);
-    await logScheduler(`${reason} 미국장 주도섹터 ok=${result.ok} code=${result.code} ${result.message}${result.ok ? "" : ` | ${result.stderr.replaceAll("\n", " / ").slice(0, 240)}`}`);
-  } catch (error) {
-    await logScheduler(`미국장 주도섹터 예외 ${String(error).slice(0, 160)}`).catch(() => undefined);
-  } finally {
-    usSectorsRunning = false;
   }
 }
 
