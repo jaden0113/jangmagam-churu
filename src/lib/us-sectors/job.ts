@@ -4,7 +4,9 @@ import { logScheduler, runUsSectors } from "../pipeline";
 import { seoulToday } from "../paths";
 import { usHoliday } from "../market/calendar";
 import { usSessionForKstRun } from "./format";
-import { usSectorsFile } from "./data";
+import { usSectorsDir, usSectorsFile } from "./data";
+import { acquireFileLock } from "./lock";
+import path from "node:path";
 import { kstClock, planUsJob } from "./schedule";
 
 export type UsJobOutcome =
@@ -14,7 +16,10 @@ export type UsJobOutcome =
   | { status: "busy"; ok: true; skipped: true; session: string }
   | { status: "created" | "failed"; ok: boolean; skipped: false; session: string; code: number; message: string };
 
-const globalState = globalThis as typeof globalThis & { __magamUsSectorsRunning?: boolean };
+/** 잠금 파일. 결과 파일(<세션>.json)과 섞이지 않게 점으로 시작한다. */
+export function usSectorsLockFile() {
+  return path.join(usSectorsDir(), ".us-sectors.lock");
+}
 
 /**
  * 미국장 주도섹터: 한국 날짜의 전날(뉴욕) 세션 자료를 만든다.
@@ -28,9 +33,11 @@ export async function ensureUsSectors(reason: string, kstDate: string = seoulTod
     return { status: "holiday", ok: true, skipped: true, session, holiday: skip };
   }
   if (existsSync(usSectorsFile(session))) return { status: "exists", ok: true, skipped: true, session };
-  if (globalState.__magamUsSectorsRunning) return { status: "busy", ok: true, skipped: true, session };
-  globalState.__magamUsSectorsRunning = true;
+  // 프로세스 사이에서도 한 번에 하나만: 파일 잠금(죽은 프로세스나 10분 넘은 잠금은 남은 잠금으로 보고 다시 잡는다).
+  const lock = await acquireFileLock(usSectorsLockFile());
+  if (!lock) return { status: "busy", ok: true, skipped: true, session };
   try {
+    if (existsSync(usSectorsFile(session))) return { status: "exists", ok: true, skipped: true, session };
     const result = await runUsSectors(session);
     await logScheduler(`${reason} 미국장 주도섹터 ok=${result.ok} code=${result.code} ${result.message}${result.ok ? "" : ` | ${result.stderr.replaceAll("\n", " / ").slice(0, 240)}`}`);
     return { status: result.ok ? "created" : "failed", ok: result.ok, skipped: false, session, code: result.code, message: result.message };
@@ -38,7 +45,7 @@ export async function ensureUsSectors(reason: string, kstDate: string = seoulTod
     await logScheduler(`미국장 주도섹터 예외 ${String(error).slice(0, 160)}`).catch(() => undefined);
     return { status: "failed", ok: false, skipped: false, session, code: 1, message: String(error).slice(0, 160) };
   } finally {
-    globalState.__magamUsSectorsRunning = false;
+    await lock.release();
   }
 }
 

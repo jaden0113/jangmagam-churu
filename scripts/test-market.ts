@@ -690,3 +690,90 @@ console.log("v19 us-sectors ok");
   assert.deepEqual(koNamesFromMap(null), {});
 }
 console.log("v19 rev1 cron/names ok");
+
+// v19 수정 2회차: /api/cron 분기·상태 코드, 프로세스 간 파일 잠금
+{
+  const { parseCronJob, cronPlan, cronStatus } = await import("../src/lib/us-sectors/schedule.ts");
+  const { acquireFileLock, pidAlive } = await import("../src/lib/us-sectors/lock.ts");
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { spawn } = await import("node:child_process");
+  const { readFileSync } = await import("node:fs");
+
+  // 분기: 기본(없음)·both = 한국 + 미국, kr = 한국만, us = 미국만, 모르는 값은 null(400)
+  const branch = (q: string | null) => {
+    const job = parseCronJob(q);
+    return job === null ? null : cronPlan(job);
+  };
+  assert.deepEqual(branch(null), { runKr: true, runUs: true, usOnly: false, runUsOnlyIfKrStatus: 200 });
+  assert.deepEqual(branch("both"), branch(null));
+  assert.deepEqual(branch("kr"), { runKr: true, runUs: false, usOnly: false, runUsOnlyIfKrStatus: 200 });
+  assert.deepEqual(branch("us"), { runKr: false, runUs: true, usOnly: true, runUsOnlyIfKrStatus: 200 });
+  assert.equal(branch("foo"), null);
+  // 상태 코드: both/기본/kr 은 한국 결과만, 미국장 실패는 상태에 반영하지 않는다. us 는 미국장 실패면 500.
+  for (const job of ["both", "kr"] as const) {
+    assert.equal(cronStatus(job, 200, false), 200);
+    assert.equal(cronStatus(job, 200, true), 200);
+    assert.equal(cronStatus(job, 500, true), 500);
+  }
+  assert.equal(cronStatus("us", null, false), 500);
+  assert.equal(cronStatus("us", null, true), 200);
+  // route.ts 가 이 규칙을 쓰는지
+  const route = readFileSync(new URL("../src/app/api/cron/route.ts", import.meta.url), "utf8");
+  assert.ok(route.includes("cronPlan(job)") && route.includes("cronStatus(job, kr.status, us.ok)") && route.includes("cronStatus(job, null, us.ok)"));
+  assert.ok(!route.includes("us.ok ? 200 : 500 }), { status: us.ok"));
+  assert.ok(route.includes("status: 401"), "인증 실패는 그대로 401");
+
+  // 파일 잠금
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "us-lock-"));
+  const file = path.join(dir, ".us-sectors.lock");
+  const first = await acquireFileLock(file);
+  assert.ok(first, "첫 잠금은 잡혀야 한다");
+  assert.equal(await acquireFileLock(file), null, "잡혀 있는 동안 두 번째 잠금은 실패");
+  // 다른 프로세스에서도 실패해야 한다
+  const child = (code: string) => new Promise<string>((resolve) => {
+    const c = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    c.stdout.on("data", (d) => (out += d));
+    c.on("close", () => resolve(out.trim()));
+  });
+  const lockUrl = new URL("../src/lib/us-sectors/lock.ts", import.meta.url).href;
+  assert.equal(await child(`import("${lockUrl}").then(async (m) => console.log((await m.acquireFileLock(${JSON.stringify(file)})) ? "got" : "busy"))`), "busy");
+  await first!.release();
+  const again = await acquireFileLock(file);
+  assert.ok(again, "풀린 뒤에는 다시 잡힌다");
+  await again!.release();
+  assert.equal(await fs.stat(file).catch(() => null), null, "풀면 잠금 파일이 없어진다");
+
+  // 남은 잠금 1: 주인 프로세스가 죽음
+  const deadPid = await new Promise<number>((resolve) => {
+    const c = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+    c.on("close", () => resolve(c.pid!));
+  });
+  assert.equal(pidAlive(deadPid), false);
+  await fs.writeFile(file, JSON.stringify({ pid: deadPid, at: Date.now(), id: "dead" }));
+  const recovered = await acquireFileLock(file);
+  assert.ok(recovered, "죽은 프로세스의 잠금은 다시 잡는다");
+  // 이전 주인이 뒤늦게 release 해도 새 잠금은 지우지 않는다
+  await recovered!.release();
+
+  // 남은 잠금 2: 살아 있어도 너무 오래됨(10분 초과)
+  await fs.writeFile(file, JSON.stringify({ pid: process.pid, at: Date.now() - 11 * 60_000, id: "old" }));
+  const old = await acquireFileLock(file);
+  assert.ok(old, "오래된 잠금은 다시 잡는다");
+  // 살아 있고 최근인 잠금은 그대로 둔다
+  assert.equal(await acquireFileLock(file), null);
+  await old!.release();
+
+  // 내용이 깨진 잠금: 최근이면 유지, 오래되면 회수
+  await fs.writeFile(file, "");
+  assert.equal(await acquireFileLock(file), null);
+  const past = new Date(Date.now() - 20 * 60_000);
+  await fs.utimes(file, past, past);
+  const broken = await acquireFileLock(file);
+  assert.ok(broken);
+  await broken!.release();
+  await fs.rm(dir, { recursive: true, force: true });
+}
+console.log("v19 rev2 cron/lock ok");

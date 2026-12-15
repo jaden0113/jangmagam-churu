@@ -50,3 +50,27 @@ export function parseCronJob(value: string | null): "both" | "kr" | "us" | null 
   if (value === "kr" || value === "us") return value;
   return null;
 }
+
+export type CronJob = "both" | "kr" | "us";
+
+/**
+ * /api/cron 의 처리 순서와 상태 코드 규칙(순수 함수). route.ts 가 이 계획대로 움직인다.
+ * - us: 미국장만. 실패하면 500.
+ * - kr: 한국 브리핑만. 상태는 한국 결과.
+ * - both(기본): 한국 브리핑 뒤, 한국 응답이 200 일 때만 미국장도 본다. 상태는 한국 결과만 따르고 미국장 실패는 본문 us.ok=false 로만 알린다.
+ */
+export function cronPlan(job: CronJob) {
+  return {
+    runKr: job !== "us",
+    runUs: job !== "kr",
+    usOnly: job === "us",
+    /** 한국 응답이 이 상태가 아니면 미국장을 돌리지 않고 한국 응답을 그대로 돌려준다. */
+    runUsOnlyIfKrStatus: 200,
+  };
+}
+
+/** 응답 상태 코드. us 는 미국장 결과, 그 밖에는 한국 결과만 본다. */
+export function cronStatus(job: CronJob, krStatus: number | null, usOk: boolean | null) {
+  if (job === "us") return usOk === false ? 500 : 200;
+  return krStatus ?? 200;
+}

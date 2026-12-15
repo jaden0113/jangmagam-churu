@@ -19,6 +19,8 @@ import argparse
 import contextlib
 import io
 import json
+import os
+import uuid
 import sys
 import traceback
 from datetime import date, datetime, time, timedelta, timezone
@@ -294,9 +296,14 @@ def run(out_dir: Path, session: date | None, now: datetime, briefs_dir: Path | N
     payload = build_payload(universe, mapping, bars, session, fx, now)
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / f"{session.isoformat()}.json"
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    tmp.replace(target)
+    # 임시 파일 이름은 프로세스마다 다르게(pid + 임의 값). 두 프로세스가 같이 써도 서로의 임시 파일을 덮지 않고, 마지막 교체는 원자적이다.
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        tmp.replace(target)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
     return 0, {"ok": True, "session": session.isoformat(), "received": received, "total": len(symbols), "file": str(target)}
 
 

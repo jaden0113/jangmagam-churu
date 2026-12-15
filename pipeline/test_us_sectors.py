@@ -76,6 +76,33 @@ class ClassifyTest(unittest.TestCase):
         too_long = {s: n for s, n in names.items() if len(n) > 12}
         self.assertEqual(too_long, {})
 
+    def test_inverse_names_use_short_wording(self):
+        # v19 수정 2회차: '인버스' 대신 '숏'으로 맞춘다.
+        mapping = us_sectors.load_json(us_sectors.MAP_FILE)
+        ko = {s: (v.get("ko") or "") for s, v in mapping["tickers"].items()}
+        self.assertEqual([s for s, n in ko.items() if "인버스" in n], [])
+        self.assertEqual((ko["PSQ"], ko["SH"]), ("나스닥 숏", "S&P 숏"))
+        self.assertEqual(ko["LQD"], "투자등급 회사채")
+
+    def test_duplicate_etf_names_are_told_apart_by_ticker(self):
+        # v19 수정 2회차: 같은 한글 이름을 쓰는 ETF 가 있으면, 화면이 이름 바로 옆에 티커를 보여 줘야 구분된다.
+        # 거래대금 Top 20 칩은 바로 아랫줄 "티커 · 섹터", 등락률 상위는 이름 옆 티커.
+        mapping = us_sectors.load_json(us_sectors.MAP_FILE)
+        universe = us_sectors.load_json(us_sectors.UNIVERSE_FILE)
+        groups: dict[str, list[str]] = {}
+        for t in universe["tickers"]:
+            if {"etf", "leveraged"} & set(t["groups"]):
+                groups.setdefault(us_sectors.classify(t, mapping)["name"], []).append(t["symbol"])
+        duplicates = {n: sorted(s) for n, s in groups.items() if len(s) > 1}
+        view = (Path(__file__).resolve().parent.parent / "src" / "components" / "us" / "us-sectors-view.tsx").read_text(encoding="utf-8")
+        value_cell = view[view.index("function ValueCell"):view.index("function GainerRow")]
+        gainer_row = view[view.index("function GainerRow"):view.index("function RankBadge")]
+        ticker_shown = "{row.symbol} · {row.sector}" in value_cell and "{row.symbol}</span>" in gainer_row
+        if duplicates:
+            self.assertTrue(ticker_shown, f"같은 이름의 ETF {duplicates} 를 구분할 티커가 화면에 없습니다")
+        # 알려진 중복(운용사만 다른 같은 지수 ETF)은 그대로 두고 티커로 구분한다.
+        self.assertEqual(duplicates.get("S&P 500 ETF"), ["IVV", "SPY", "VOO"])
+
 
 class SessionTest(unittest.TestCase):
     def test_latest_closed_session_winter(self):
@@ -187,6 +214,35 @@ class FailureTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(result["reason"], "data")
             self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_temp_file_name_is_unique_and_rename_is_atomic(self):
+        # v19 수정 2회차: 임시 파일 이름에 pid 와 임의 값을 넣고, 저장은 임시 파일 → 대상 파일 교체(원자적)로 한다.
+        universe = us_sectors.load_json(us_sectors.UNIVERSE_FILE)
+        session = date(2026, 12, 11)
+        symbols = [t["symbol"] for t in universe["tickers"]]
+        fake = lambda syms, d: {s: bars(session, 100.0, 101.0, 1_000_000) for s in syms}
+        seen: list[str] = []
+        original = Path.replace
+
+        def spy(self_, target):
+            seen.append(self_.name)
+            return original(self_, target)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            Path.replace = spy
+            try:
+                for _ in range(2):
+                    code, _result = us_sectors.run(Path(tmp), session, datetime(2026, 12, 11, 22, 0, tzinfo=timezone.utc), None, fetch=fake)
+                    self.assertEqual(code, 0)
+            finally:
+                Path.replace = original
+            self.assertEqual(len(seen), 2)
+            self.assertNotEqual(seen[0], seen[1])
+            for name in seen:
+                self.assertIn(f".{__import__('os').getpid()}.", name)
+                self.assertTrue(name.startswith(".2026-12-11.json."), name)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["2026-12-11.json"])
+        self.assertGreater(len(symbols), 0)
 
     def test_fetch_all_retries_only_missing(self):
         session = date(2026, 12, 11)
