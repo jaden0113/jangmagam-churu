@@ -935,12 +935,17 @@ console.log("v19.1 qa intraday note / url redaction ok");
 }
 console.log("v19.2 qa macd label / home wide tile ok");
 
-// v19.2 2회차: TA 출처 라벨에 KRX 종가 보정 표시(보정이 실제로 적용된 종목만)
+// v19.2 3회차: 네이버 일봉 기준 유지(KRX 15:30 보정 없음) + 재확인이 화면을 함께 바꾼다
 {
   const { readFileSync } = await import("node:fs");
   const ta = readFileSync(new URL("../src/components/technical-section.tsx", import.meta.url), "utf8");
-  assert.ok(ta.includes("최근 종가 KRX") && ta.includes("ticker.krxClose ?"), "krxClose 가 true 일 때만 라벨에 붙인다");
+  assert.ok(!ta.includes("krxClose") && !ta.includes("최근 종가 KRX"), "출처 라벨은 'pykrx · 수정주가' 로 되돌렸다");
+  assert.ok(ta.includes('ticker.adjusted ? " · 수정주가" : ""'));
   const types = readFileSync(new URL("../src/lib/types.ts", import.meta.url), "utf8");
-  assert.ok(types.includes("krxClose?: boolean | null"));
+  assert.ok(!types.includes("krxClose"));
+  const scheduler = readFileSync(new URL("../src/lib/scheduler.ts", import.meta.url), "utf8");
+  assert.ok(scheduler.includes("screens_differ"), "화면끼리 종가가 어긋나면 재확인이 브리프를 통째로 다시 만든다");
+  assert.ok(scheduler.includes('ensureInsights("종가 재생성 뒤", true)'), "재생성 뒤 실시간 인사이트도 같은 확정값으로 새로 만든다");
+  assert.ok(/const result = await runPipeline\(date\);[\s\S]*?const second = result\.ok \? await runVerifyClose\(date\)/.test(scheduler), "재생성 뒤 다시 대조한다");
 }
-console.log("v19.2 rev2 krx label ok");
+console.log("v19.2 rev3 naver basis ok");

@@ -1,4 +1,4 @@
-"""v19.2 QA 수정: KRX 정규장 종가 기준, 소스 최신성, 추세 판정, 헤드라인 날짜 분리."""
+"""v19.2 QA 수정: 네이버 일봉 한 번 읽기(스냅샷) 공유, 재확인 일관성, 소스 최신성, 추세 판정, 헤드라인 날짜 분리, 조사."""
 
 import contextlib
 import io
@@ -18,160 +18,6 @@ import verify_close as vc
 
 KST = ZoneInfo("Asia/Seoul")
 
-
-def minute(day: str, hhmm: str, price: float, volume: float) -> dict:
-    return {"localDateTime": f"{day}{hhmm}00", "currentPrice": price, "openPrice": price, "highPrice": price, "lowPrice": price, "accumulatedTradingVolume": volume}
-
-
-# 2026-12-15 삼성전자 실제 분봉(네이버): 15:30 동시호가 171,700, 이후 시간외·NXT 체결이 172,800 까지 올라감.
-SAMSUNG_1215 = [
-    minute("20261215", "1529", 171700, 120000),
-    minute("20261215", "1530", 171700, 2632183),
-    minute("20261215", "1540", 171700, 2304),
-    minute("20261215", "1600", 172300, 4564),
-    minute("20261215", "1630", 172800, 313),
-    minute("20261215", "1708", 172800, 211),
-]
-
-
-class KrxCloseParseTests(unittest.TestCase):
-    def test_regular_day_uses_1530_auction_bar_not_after_hours(self):
-        self.assertEqual(np_.parse_krx_closes(SAMSUNG_1215), {date(2026, 12, 15): 171700.0})
-
-    def test_late_close_day_uses_1630_auction_bar(self):
-        rows = [minute("20261119", "1530", 100.0, 80000), minute("20261119", "1630", 103.0, 2000000)]
-        self.assertEqual(np_.parse_krx_closes(rows), {date(2026, 11, 19): 103.0})
-
-    def test_missing_1530_bar_leaves_the_day_empty(self):
-        rows = [minute("20261215", "1630", 172800, 313)]
-        self.assertEqual(np_.parse_krx_closes(rows), {})
-
-    def test_bad_rows_and_non_list_are_ignored(self):
-        rows = [{"localDateTime": "x"}, {"currentPrice": 1}, minute("20261215", "1530", 0, 5), minute("20261214", "1530", 175500, 1686949)]
-        self.assertEqual(np_.parse_krx_closes(rows), {date(2026, 12, 14): 175500.0})
-        self.assertEqual(np_.parse_krx_closes({"error": 1}), {})
-
-    def test_fetch_is_cached_per_process(self):
-        np_._KRX_CACHE.clear()
-        calls = []
-
-        class Resp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return SAMSUNG_1215
-
-        def fake_get(url, params=None, headers=None, timeout=None):
-            calls.append((url, params))
-            return Resp()
-
-        with mock.patch.object(np_.requests, "get", fake_get):
-            first = np_.fetch_krx_closes("005930", date(2026, 12, 15))
-            second = np_.fetch_krx_closes("005930", date(2026, 12, 15))
-        np_._KRX_CACHE.clear()
-        self.assertEqual(first, {date(2026, 12, 15): 171700.0})
-        self.assertIs(first, second)
-        self.assertEqual(len(calls), 1)
-        self.assertTrue(calls[0][0].endswith("/005930/minute"))
-        self.assertEqual(calls[0][1]["endDateTime"], "202612152000")
-
-    def test_empty_minute_payload_raises(self):
-        np_._KRX_CACHE.clear()
-
-        class Resp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return []
-
-        with mock.patch.object(np_.requests, "get", lambda *a, **k: Resp()):
-            with self.assertRaises(RuntimeError):
-                np_.fetch_krx_closes("005930", date(2026, 12, 15))
-        np_._KRX_CACHE.clear()
-
-
-class KrxCloseApplyTests(unittest.TestCase):
-    DAILY = [(date(2026, 12, 11), 179500.0), (date(2026, 12, 14), 175200.0), (date(2026, 12, 15), 172900.0)]
-    KRX = {date(2026, 12, 11): 175900.0, date(2026, 12, 14): 175500.0, date(2026, 12, 15): 171700.0}
-
-    def test_replaces_daily_close_with_krx_close_and_reports(self):
-        bars, diffs = np_.apply_krx_closes(self.DAILY, self.KRX, date(2026, 12, 15))
-        self.assertEqual([close for _, close in bars], [175900.0, 175500.0, 171700.0])
-        self.assertEqual(diffs[-1], {"date": "2026-12-15", "daily": 172900.0, "krx": 171700.0})
-
-    def test_change_pct_uses_krx_on_both_ends(self):
-        bars, _ = np_.apply_krx_closes(self.DAILY, self.KRX, date(2026, 12, 15))
-        current, previous, history = generate.bars_asof(bars, date(2026, 12, 15))
-        spec = next(a for a in generate.ASSETS if a["id"] == "005930")
-        quote = generate.present_quote(spec, current, previous, history)
-        self.assertEqual((quote["close"], quote["prevClose"]), (171700.0, 175500.0))
-        self.assertEqual(quote["changePct"], -2.17)
-
-    def test_needs_target_and_previous_bar_or_leaves_daily_values(self):
-        no_prev = {date(2026, 12, 15): 171700.0}
-        bars, diffs = np_.apply_krx_closes(self.DAILY, no_prev, date(2026, 12, 15))
-        self.assertEqual(bars, self.DAILY)
-        self.assertEqual(diffs, [])
-        self.assertFalse(np_.krx_applicable(self.DAILY, no_prev, date(2026, 12, 15)))
-        self.assertFalse(np_.krx_applicable(self.DAILY, self.KRX, date(2026, 12, 16)))
-        self.assertTrue(np_.krx_applicable(self.DAILY, self.KRX, date(2026, 12, 15)))
-
-    def test_far_apart_values_are_not_replaced(self):
-        bars, diffs = np_.apply_krx_closes([(date(2026, 12, 14), 100.0), (date(2026, 12, 15), 100.0)], {date(2026, 12, 14): 100.0, date(2026, 12, 15): 120.0}, date(2026, 12, 15))
-        self.assertEqual([close for _, close in bars], [100.0, 100.0])
-        self.assertEqual(diffs, [])
-
-    def test_ohlc_rows_widen_high_low(self):
-        rows = [{"date": date(2026, 12, 15), "open": 174500.0, "high": 176400.0, "low": 171800.0, "close": 172900.0}]
-        out = np_.apply_krx_closes_ohlc(rows, {date(2026, 12, 15): 171700.0})
-        self.assertEqual((out[0]["close"], out[0]["low"], out[0]["high"]), (171700.0, 171700.0, 176400.0))
-        self.assertEqual(rows[0]["close"], 172900.0)
-
-    def test_generate_use_krx_close_marks_basis_and_falls_back(self):
-        spec = next(a for a in generate.ASSETS if a["id"] == "005930")
-        generate.PRICE_SOURCE["krxCloses"] = []
-        with mock.patch.object(np_, "fetch_krx_closes", return_value=self.KRX):
-            bars, applied = generate.use_krx_close(spec, "005930", self.DAILY, date(2026, 12, 15), date(2026, 12, 15))
-        self.assertTrue(applied)
-        self.assertEqual(bars[-1], (date(2026, 12, 15), 171700.0))
-        self.assertEqual({item["date"] for item in generate.PRICE_SOURCE["krxCloses"]}, {"2026-12-11", "2026-12-14", "2026-12-15"})
-        with mock.patch.object(np_, "fetch_krx_closes", side_effect=RuntimeError("down")):
-            bars, applied = generate.use_krx_close(spec, "005930", self.DAILY, date(2026, 12, 15), date(2026, 12, 15))
-        self.assertFalse(applied)
-        self.assertEqual(bars, self.DAILY)
-        generate.PRICE_SOURCE["krxCloses"] = []
-
-    def test_verify_close_compares_krx_basis_brief_with_krx_closes(self):
-        quotes = [{"id": "005930", "ticker": "005930.KS", "close": 171700.0, "prevClose": 175500.0}]
-        brief = {"quotes": quotes, "hashtags": [], "priceBasis": "한국 종목: KRX 정규장 종가(15:30 마감 체결가). "}
-        daily = [(date(2026, 12, 11), 179500.0), (date(2026, 12, 14), 175200.0), (date(2026, 12, 15), 172900.0)]
-
-        def run(closes, basis_brief):
-            with tempfile.TemporaryDirectory() as tmp:
-                folder = Path(tmp) / "2026-12-15"
-                folder.mkdir()
-                (folder / "data.json").write_text(json.dumps(basis_brief), encoding="utf-8")
-                out = io.StringIO()
-                with mock.patch.object(sys, "argv", ["verify_close.py", "--out", tmp, "--date", "2026-12-15"]), \
-                        mock.patch.object(np_, "fetch_naver_bars", return_value=daily), \
-                        mock.patch.object(np_, "fetch_krx_closes", return_value=closes), \
-                        contextlib.redirect_stdout(out):
-                    vc.main()
-                return json.loads(out.getvalue().strip().splitlines()[-1])
-
-        ok = run(KrxCloseApplyTests.KRX, brief)
-        self.assertEqual((ok["mismatches"], ok["checked"]), ([], ["005930"]))
-        # 분봉 보관 범위를 지난 날은 대조할 수 없어 건너뛴다(일봉 종가와 비교해 헛재생성하지 않는다)
-        old = run({date(2026, 12, 1): 190000.0}, brief)
-        self.assertEqual((old["mismatches"], old["checked"]), ([], []))
-        # 예전(네이버 일봉 기준) 브리프는 그대로 일봉과 대조한다
-        legacy = dict(brief, priceBasis="한국 종목: 네이버 금융(KRX 체결 종가). ")
-        flagged = run(KrxCloseApplyTests.KRX, legacy)
-        self.assertEqual(len(flagged["mismatches"]), 1)
-
-
 def trading_bars(end: date, count: int, start_close: float = 100.0, step: float = 0.1, market: str = "KR") -> list[ta.Bar]:
     days: list[date] = []
     day = end
@@ -185,44 +31,6 @@ def trading_bars(end: date, count: int, start_close: float = 100.0, step: float 
         close = start_close + i * step
         out.append(ta.Bar(d, close, close + 1, close - 1, close, 1000.0))
     return out
-
-
-class TechnicalCloseTests(unittest.TestCase):
-    def test_ta_close_equals_krx_close_used_by_headline(self):
-        spec = ta.TICKER_BY_ID["005930"]
-        bars = trading_bars(date(2026, 12, 15), 220, start_close=170000.0, step=10.0)
-        bars[-1] = ta.Bar(bars[-1].day, 172000.0, 176400.0, 169400.0, 172900.0, 20422218.0)
-        krx = {bars[-3].day: bars[-3].close, bars[-2].day: bars[-2].close, bars[-1].day: 171700.0}
-        out, changed = ta.apply_krx_closes(spec, bars, date(2026, 12, 15), closes=krx)
-        self.assertEqual(changed, 1)
-        self.assertEqual(out[-1].close, 171700.0)
-        self.assertEqual(out[-1].low, 169400.0)
-        self.assertEqual(out[-2], bars[-2])
-        row = ta.analyze_bars(spec, out)
-        self.assertEqual(row["closeText"], "171,700원")
-
-    def test_low_is_widened_when_krx_close_is_outside_range(self):
-        spec = ta.TICKER_BY_ID["005930"]
-        bars = trading_bars(date(2026, 12, 15), 220, start_close=170000.0, step=10.0)
-        last = bars[-1]
-        bars[-1] = ta.Bar(last.day, last.close, last.close + 100, last.close - 100, last.close, 1.0)
-        krx = {bars[-2].day: bars[-2].close, bars[-1].day: last.close - 300}
-        out, changed = ta.apply_krx_closes(spec, bars, date(2026, 12, 15), closes=krx)
-        self.assertEqual(changed, 1)
-        self.assertEqual(out[-1].close, last.close - 300)
-        self.assertEqual(out[-1].low, last.close - 300)
-
-    def test_indexes_us_and_missing_prev_are_left_alone(self):
-        bars = trading_bars(date(2026, 12, 15), 80, start_close=170000.0, step=10.0)
-        krx = {bars[-1].day: bars[-1].close - 500}
-        self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["KS11"], bars, date(2026, 12, 15), closes=krx), (bars, 0))
-        self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["NVDA"], bars, date(2026, 12, 15), closes=krx), (bars, 0))
-        self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["005930"], bars, date(2026, 12, 15), closes=krx), (bars, 0))
-
-    def test_minute_fetch_failure_keeps_daily_bars(self):
-        bars = trading_bars(date(2026, 12, 15), 80, start_close=170000.0, step=10.0)
-        with mock.patch.object(np_, "fetch_krx_closes", side_effect=RuntimeError("down")):
-            self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["005930"], bars, date(2026, 12, 15)), (bars, 0))
 
 
 class FreshSourceTests(unittest.TestCase):
@@ -265,8 +73,7 @@ class FreshSourceTests(unittest.TestCase):
             return fresh
 
         with mock.patch.object(ta, "fetch_pykrx", fake_pykrx), mock.patch.object(ta, "fetch_yfinance", fake_yf), mock.patch.object(ta, "fetch_naver", fake_naver):
-            bars, source, _, krx_close = ta.fetch_bars(spec, date(2026, 12, 14), self.NOW)
-        self.assertFalse(krx_close)
+            bars, source, _ = ta.fetch_bars(spec, date(2026, 12, 14), self.NOW)
         self.assertEqual(calls, ["pykrx", "yfinance", "naver"])
         self.assertEqual((source, bars[-1].day), ("naver", date(2026, 12, 14)))
 
@@ -274,19 +81,8 @@ class FreshSourceTests(unittest.TestCase):
         spec = ta.TICKER_BY_ID["NVDA"]
         fresh = trading_bars(date(2026, 12, 11), 300, market="US")
         with mock.patch.object(ta, "fetch_yfinance", return_value=fresh):
-            bars, source, _, _krx = ta.fetch_bars(spec, date(2026, 12, 14), self.NOW)
+            bars, source, _ = ta.fetch_bars(spec, date(2026, 12, 14), self.NOW)
         self.assertEqual((source, bars[-1].day), ("yfinance", date(2026, 12, 11)))
-
-    def test_fetch_bars_applies_krx_close_for_stock(self):
-        spec = ta.TICKER_BY_ID["005930"]
-        bars = trading_bars(date(2026, 12, 15), 300, start_close=170000.0, step=10.0)
-        bars[-1] = ta.Bar(bars[-1].day, 172000.0, 176400.0, 169400.0, 172900.0, 20422218.0)
-        krx = {bars[-2].day: bars[-2].close, bars[-1].day: 171700.0}
-        now = datetime(2026, 12, 15, 17, 0, tzinfo=KST)
-        with mock.patch.object(ta, "fetch_pykrx", return_value=(bars, True)), mock.patch.object(np_, "fetch_krx_closes", return_value=krx):
-            out, source, adjusted, krx_close = ta.fetch_bars(spec, date(2026, 12, 15), now)
-            self.assertTrue(krx_close)
-        self.assertEqual((source, adjusted, out[-1].close), ("pykrx", True, 171700.0))
 
 
 class TrendJudgementTests(unittest.TestCase):
@@ -393,86 +189,405 @@ class RequirementsTests(unittest.TestCase):
             self.assertEqual(installed, version, f"{name}: 설치 {installed} ≠ requirements {version}")
 
 
-def _stock_bars() -> list[ta.Bar]:
-    bars = trading_bars(date(2026, 12, 15), 300, start_close=170000.0, step=10.0)
-    bars[-1] = ta.Bar(bars[-1].day, 172000.0, 176400.0, 169400.0, 172900.0, 20422218.0)
-    return bars
+# ───────────────────────── 네이버 일봉 스냅샷: 한 번만 읽고 모두가 나눠 쓴다 ─────────────────────────
+
+def _business_days(end: date, count: int) -> list[date]:
+    out: list[date] = []
+    day = end
+    while len(out) < count:
+        if day.weekday() < 5:
+            out.append(day)
+        day -= timedelta(days=1)
+    return list(reversed(out))
 
 
-class KrxLabelTests(unittest.TestCase):
-    NOW = datetime(2026, 12, 15, 17, 0, tzinfo=KST)
+def chart_rows(last_close: float, base: float, end: date = date(2026, 12, 15), count: int = 300) -> list[dict]:
+    rows = []
+    days = _business_days(end, count)
+    for i, day in enumerate(days):
+        close = last_close if i == len(days) - 1 else base + i
+        rows.append(
+            {
+                "localDate": day.strftime("%Y%m%d"),
+                "openPrice": close - 5,
+                "highPrice": close + 20,
+                "lowPrice": close - 20,
+                "closePrice": close,
+                "accumulatedTradingVolume": 1000 + i,
+            }
+        )
+    return rows
 
-    def report(self, krx: dict) -> dict:
-        bars = _stock_bars()
 
+BASES = {"005930": 170000.0, "000660": 1100000.0, "KOSPI": 5000.0, "KOSDAQ": 1000.0}
+
+
+class FakeNaver:
+    """requests.get 대체. 차트 주소는 받을 때마다 마지막 봉 종가가 +100 씩 달라진다(시각마다 움직이는 오늘 봉). 그 밖의 주소는 연결 실패."""
+
+    def __init__(self, first_last: dict[str, float]):
+        self.first_last = dict(first_last)
+        self.reads: dict[str, int] = {}
+        self.other_urls: list[str] = []
+
+    def __call__(self, url, params=None, headers=None, timeout=None, **kwargs):
+        import requests
+
+        code = next((c for c in BASES if url.endswith(f"/{c}/day")), None)
+        if "api.stock.naver.com/chart/" not in url or code is None:
+            self.other_urls.append(url)
+            raise requests.ConnectionError("offline")
+        n = self.reads.get(code, 0)
+        self.reads[code] = n + 1
+        last = self.first_last[code] + 100 * n if code in ("005930", "000660") else self.first_last[code] + n
+        rows = chart_rows(last, BASES[code])
+
+        class Resp:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            def json(self_inner):
+                return rows
+
+        return Resp()
+
+
+FIRST = {"005930": 172900.0, "000660": 1159000.0, "KOSPI": 5010.04, "KOSDAQ": 1040.5}
+
+
+class DailySnapshotTests(unittest.TestCase):
+    def setUp(self):
+        np_.reset_daily_snapshot()
+        self.addCleanup(np_.reset_daily_snapshot)
+
+    def test_every_consumer_shares_one_read_per_ticker(self):
+        fake = FakeNaver(FIRST)
+        spec = ta.TICKER_BY_ID["005930"]
+        end = date(2026, 12, 15)
+        with mock.patch("requests.get", fake):
+            bars = np_.fetch_naver_bars("005930", end - timedelta(days=80), end)
+            ohlc = np_.fetch_naver_ohlc("005930", end - timedelta(days=170), end)
+            ta_bars = ta.fetch_naver(spec, end - timedelta(days=520), end)
+            again = np_.fetch_naver_bars("005930", end - timedelta(days=14), end + timedelta(days=1))
+        self.assertEqual(fake.reads, {"005930": 1})
+        self.assertEqual(bars[-1][1], 172900.0)
+        self.assertEqual(ohlc[-1]["close"], 172900.0)
+        self.assertEqual(ta_bars[-1].close, 172900.0)
+        self.assertEqual(again[-1][1], 172900.0)
+        self.assertEqual(np_.daily_read_count("005930"), 1)
+
+    def test_stock_and_index_are_separate_keys_and_new_run_reads_again(self):
+        fake = FakeNaver(FIRST)
+        end = date(2026, 12, 15)
+        with mock.patch("requests.get", fake):
+            np_.fetch_naver_bars("KOSPI", end - timedelta(days=60), end, index=True)
+            np_.fetch_naver_bars("KOSPI", end - timedelta(days=60), end, index=True)
+            np_.fetch_naver_bars("KOSDAQ", end - timedelta(days=60), end, index=True)
+            self.assertEqual(fake.reads, {"KOSPI": 1, "KOSDAQ": 1})
+            np_.reset_daily_snapshot()
+            fresh = np_.fetch_naver_bars("KOSPI", end - timedelta(days=60), end, index=True)
+        self.assertEqual(fake.reads["KOSPI"], 2)
+        self.assertAlmostEqual(fresh[-1][1], FIRST["KOSPI"] + 1)
+
+    def test_range_filter_does_not_leak_other_days(self):
+        fake = FakeNaver(FIRST)
+        end = date(2026, 12, 15)
+        with mock.patch("requests.get", fake):
+            week = np_.fetch_naver_bars("005930", date(2026, 12, 9), date(2026, 12, 11))
+        self.assertEqual([d for d, _ in week], [date(2026, 12, 9), date(2026, 12, 10), date(2026, 12, 11)])
+
+    def test_apply_daily_snapshot_aligns_ta_last_bar_and_widens_range(self):
+        spec = ta.TICKER_BY_ID["005930"]
+        end = date(2026, 12, 15)
+        pykrx_bars = trading_bars(end, 300, start_close=170000.0, step=10.0)
+        pykrx_bars[-1] = ta.Bar(end, 172000.0, 172500.0, 171000.0, 172700.0, 20000000.0)  # pykrx 가 다른 시각에 받은 값
+        fake = FakeNaver(FIRST)
+        with mock.patch("requests.get", fake):
+            out, changed = ta.apply_daily_snapshot(spec, pykrx_bars, end)
+        self.assertTrue(changed)
+        self.assertEqual(out[-1].close, 172900.0)
+        self.assertGreaterEqual(out[-1].high, 172900.0)
+        self.assertLessEqual(out[-1].low, 172900.0)
+        self.assertEqual(out[:-1], pykrx_bars[:-1])
+        self.assertEqual(out[-1].day, end)
+
+    def test_apply_daily_snapshot_leaves_unrelated_cases_alone(self):
+        end = date(2026, 12, 15)
+        stock = ta.TICKER_BY_ID["005930"]
+        bars = trading_bars(end, 300, start_close=170000.0, step=10.0)
+        with mock.patch("requests.get", FakeNaver(FIRST)):
+            # 미국 종목은 대상 아님
+            us = trading_bars(date(2026, 12, 11), 300, market="US")
+            self.assertEqual(ta.apply_daily_snapshot(ta.TICKER_BY_ID["NVDA"], us, date(2026, 12, 11)), (us, False))
+            # 마지막 봉 날짜가 스냅샷에 없으면(스냅샷이 더 오래됨) 그대로
+            old = [b for b in bars if b.day <= date(2026, 12, 11)]
+            out, changed = ta.apply_daily_snapshot(stock, old, date(2026, 12, 15), rows=chart_rows(172900.0, 170000.0, end=date(2026, 12, 10)))
+            self.assertEqual((out, changed), (old, False))
+            # 5% 넘게 다르면(조정·분할) 덮지 않는다
+            far = chart_rows(100000.0, 170000.0)
+            self.assertEqual(ta.apply_daily_snapshot(stock, bars, end, rows=far)[1], False)
+        # 일봉을 못 받으면 받은 봉 그대로
+        import requests
+
+        with mock.patch("requests.get", side_effect=requests.ConnectionError("x")):
+            np_.reset_daily_snapshot()
+            self.assertEqual(ta.apply_daily_snapshot(stock, bars, end), (bars, False))
+
+    def test_index_volume_is_kept_none_when_source_has_none(self):
+        end = date(2026, 12, 15)
+        spec = ta.TICKER_BY_ID["KS11"]
+        bars = [ta.Bar(b.day, b.open, b.high, b.low, b.close, None) for b in trading_bars(end, 300, start_close=5000.0, step=0.5)]
+        out, changed = ta.apply_daily_snapshot(spec, bars, end, rows=chart_rows(bars[-1].close + 3, 5000.0))
+        self.assertTrue(changed)
+        self.assertIsNone(out[-1].volume)
+
+
+class FullRunConsistencyTests(unittest.TestCase):
+    """generate() 한 번 + 저녁 재확인(verify_close) → 재생성을 가짜 네이버로 끝까지 돌린다. 오늘 봉은 읽을 때마다 값이 달라진다."""
+
+    TARGET = date(2026, 12, 15)
+
+    def setUp(self):
+        import pandas as pd
+
+        np_.reset_daily_snapshot()
+        self.addCleanup(np_.reset_daily_snapshot)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name)
+        days = _business_days(self.TARGET, 80)
+        columns = []
+        data = {}
+        for i, spec in enumerate(generate.ASSETS):
+            base = 100.0 + i * 10
+            data[(spec["ticker"], "Close")] = [base + k * 0.1 for k in range(len(days))]
+            columns.append((spec["ticker"], "Close"))
+        self.frame = pd.DataFrame(data, index=pd.DatetimeIndex([datetime(d.year, d.month, d.day) for d in days]))
+        self.frame.columns = pd.MultiIndex.from_tuples(columns)
+        # 한국 종목·지수의 야후 값은 네이버와 다른 값(어긋난 값)으로 둔다 → 네이버 채택
+        for ticker, value in (("005930.KS", 171500.0), ("000660.KS", 1150000.0), ("^KS11", 5008.0), ("^KQ11", 1039.0)):
+            self.frame[(ticker, "Close")] = [value + k for k in range(len(days))]
+
+    def run_generate(self, fake: FakeNaver) -> dict:
         def fake_pykrx(spec, start, end):
-            return (bars, True) if spec["id"] == "005930" else (trading_bars(date(2026, 12, 15), 300), False)
+            # pykrx 는 같은 '오늘 봉'을 다른 시각에 따로 받는다: 마지막 봉만 스냅샷과 다른 값
+            first, step = {"005930": (172900.0, 10.0), "000660": (1159000.0, 100.0), "KS11": (5010.04, 0.5), "KQ11": (1040.5, 0.1)}[spec["id"]]
+            bars = trading_bars(self.TARGET, 300, start_close=first - 299 * step, step=step)
+            last = bars[-1]
+            bars[-1] = ta.Bar(last.day, last.open, last.high + 7, last.low, last.close + 7, last.volume)
+            return bars, True
 
         def fake_yf(spec, start, end):
-            if spec["market"] == "KR":
-                return trading_bars(date(2026, 12, 15), 300)
-            return trading_bars(date(2026, 12, 12), 300, market="US")
+            market = spec["market"]
+            end_day = self.TARGET if market == "KR" else date(2026, 12, 14)
+            base = {"KS11": 5000.0, "KQ11": 1000.0}.get(spec["id"], 100.0)
+            bars = trading_bars(end_day, 300, start_close=base, step=0.5, market=market)  # 한국 종목·지수는 pykrx 가 먼저라 쓰이지 않는다
+            last = bars[-1]
+            bars[-1] = ta.Bar(last.day, last.open, last.high + 3, last.low, last.close + 3, last.volume)
+            return bars
 
-        with mock.patch.object(ta, "fetch_pykrx", fake_pykrx), \
+        class EveningClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 15, 21, 0, tzinfo=tz or KST)
+
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        with mock.patch("requests.get", fake), \
+                mock.patch.object(generate, "fetch_prices", return_value=self.frame), \
+                mock.patch.object(generate, "fetch_macro", return_value={}), \
+                mock.patch.object(generate, "fetch_releases", return_value={}), \
+                mock.patch.object(generate, "load_fonts", return_value=(Path("a"), Path("b"))), \
+                mock.patch.object(generate, "render_line_chart"), \
+                mock.patch.object(generate, "render_table"), \
+                mock.patch.object(generate, "build_post", return_value="본문\n"), \
+                mock.patch.object(ta, "datetime", EveningClock), \
+                mock.patch.object(ta, "fetch_pykrx", fake_pykrx), \
                 mock.patch.object(ta, "fetch_yfinance", fake_yf), \
-                mock.patch.object(ta, "fetch_naver", fake_yf), \
-                mock.patch.object(np_, "fetch_krx_closes", side_effect=lambda code, end, *a, **k: krx.get(code, {})):
-            return ta.build_for_brief(date(2026, 12, 15), now=self.NOW)
+                mock.patch.object(generate.insights, "fetch_daily", return_value=({}, ["offline"])), \
+                mock.patch.object(generate.insights, "fetch_stock_trend", side_effect=RuntimeError("offline")), \
+                mock.patch.object(generate.insights, "fetch_index_trend", side_effect=RuntimeError("offline")), \
+                mock.patch.object(generate.insights, "fetch_treasury", side_effect=RuntimeError("offline")), \
+                mock.patch.object(generate.insights, "fetch_fred", side_effect=RuntimeError("offline")), \
+                quiet, contextlib.redirect_stderr(io.StringIO()):
+            generate.generate(self.TARGET.isoformat(), self.out)
+        return json.loads((self.out / self.TARGET.isoformat() / "data.json").read_text(encoding="utf-8"))
 
-    def test_label_flag_is_set_only_when_a_bar_was_changed(self):
-        bars = _stock_bars()
-        krx = {bars[-2].day: bars[-2].close, bars[-1].day: 171700.0}
-        report = self.report({"005930": krx})
-        samsung = next(t for t in report["tickers"] if t["id"] == "005930")
-        self.assertEqual((samsung["source"], samsung["adjusted"], samsung["krxClose"]), ("pykrx", True, True))
-        self.assertEqual(samsung["closeText"], "171,700원")
+    @staticmethod
+    def screens(brief: dict) -> dict[str, dict[str, float]]:
+        quotes = {q["id"]: q["close"] for q in brief["quotes"]}
+        tech = {t["id"]: t["close"] for t in brief["technical"]["tickers"] if t.get("ok")}
+        ins = {code: item["close"] for code, item in brief["insights"].get("krClose", {}).items()}
+        snap = {code: item["close"] for code, item in brief["closeSnapshot"].items()}
+        return {"tile": quotes, "technical": tech, "insights": ins, "snapshot": snap}
 
-    def test_no_flag_when_values_already_equal_or_not_applicable(self):
-        bars = _stock_bars()
-        same = {bars[-2].day: bars[-2].close, bars[-1].day: bars[-1].close}
-        samsung = next(t for t in self.report({"005930": same})["tickers"] if t["id"] == "005930")
-        self.assertFalse(samsung["krxClose"])
-        missing = next(t for t in self.report({})["tickers"] if t["id"] == "005930")
-        self.assertFalse(missing["krxClose"])
-        for ticker in self.report({})["tickers"]:
-            if ticker["id"] != "005930":
-                self.assertFalse(ticker.get("krxClose", False), ticker["id"])
+    def test_one_run_reads_each_ticker_once_and_every_screen_agrees(self):
+        fake = FakeNaver(FIRST)
+        brief = self.run_generate(fake)
+        self.assertEqual(fake.reads, {"005930": 1, "000660": 1, "KOSPI": 1, "KOSDAQ": 1})
+        screens = self.screens(brief)
+        for code, expected in (("005930", 172900.0), ("000660", 1159000.0)):
+            self.assertEqual(screens["tile"][code], expected)
+            self.assertEqual(screens["technical"][code], expected, "기술적 분석 마지막 봉은 pykrx 가 아니라 스냅샷 값")
+            self.assertEqual(screens["insights"][code], expected)
+            self.assertEqual(screens["snapshot"][code], expected)
+        for code, expected in (("KS11", 5010.04), ("KQ11", 1040.5)):
+            self.assertAlmostEqual(screens["tile"][code], expected, places=2)
+            self.assertAlmostEqual(screens["technical"][code], expected, places=2)
+            self.assertAlmostEqual(screens["snapshot"][code], expected, places=2)
+        # 헤드라인(제목·요약)은 같은 종가 문자열을 쓴다
+        self.assertIn("172,900", json.dumps(brief["title"], ensure_ascii=False) + "".join(brief["summary"]))
+        self.assertEqual(vc.find_inconsistencies(brief), [])
+        self.assertEqual(fake.other_urls and [u for u in fake.other_urls if "chart/domestic" in u], [])
 
-    def test_public_row_defaults_to_false(self):
-        row = ta.analyze_bars(ta.TICKER_BY_ID["NVDA"], trading_bars(date(2026, 12, 12), 300, market="US"))
-        self.assertFalse(ta.to_public(row, "yfinance", False)["krxClose"])
+    def test_evening_recheck_detects_change_and_regeneration_updates_every_screen(self):
+        fake1 = FakeNaver(FIRST)
+        first = self.run_generate(fake1)
+        self.assertEqual(self.screens(first)["tile"]["005930"], 172900.0)
+        # 20:35 — 확정값이 달라졌다(삼성전자 172,700, 하이닉스 1,158,000)
+        final = {"005930": 172700.0, "000660": 1158000.0, "KOSPI": 5010.04, "KOSDAQ": 1040.5}
+        np_.reset_daily_snapshot()
+        fake2 = FakeNaver(final)
+        brief_dir = self.out / self.TARGET.isoformat()
+        argv = ["verify_close.py", "--out", str(self.out), "--date", self.TARGET.isoformat()]
+        buf = io.StringIO()
+        with mock.patch("requests.get", fake2), mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(buf):
+            vc.main()
+        check = json.loads(buf.getvalue().strip().splitlines()[-1])
+        self.assertEqual({m["id"] for m in check["mismatches"]}, {"005930", "000660"})
+        self.assertEqual(check["stale"], [])
+        # 재생성(스케줄러가 runPipeline 으로 하는 일) → 네 화면이 새 스냅샷 하나로 함께 바뀐다
+        np_.reset_daily_snapshot()
+        fake3 = FakeNaver(final)
+        second = self.run_generate(fake3)
+        self.assertEqual(fake3.reads["005930"], 1)
+        screens = self.screens(second)
+        for code, expected in (("005930", 172700.0), ("000660", 1158000.0)):
+            for name in ("tile", "technical", "insights", "snapshot"):
+                self.assertEqual(screens[name][code], expected, f"{name} {code}")
+        # 다시 대조하면 일치
+        np_.reset_daily_snapshot()
+        buf = io.StringIO()
+        with mock.patch("requests.get", FakeNaver(final)), mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(buf):
+            vc.main()
+        again = json.loads(buf.getvalue().strip().splitlines()[-1])
+        self.assertEqual((again["mismatches"], again["stale"]), ([], []))
+        self.assertTrue((brief_dir / "data.json").exists())
+
+    def test_recheck_flags_screens_that_disagree_even_when_tile_matches_naver(self):
+        fake = FakeNaver(FIRST)
+        brief = self.run_generate(fake)
+        ticker = next(t for t in brief["technical"]["tickers"] if t["id"] == "005930")
+        ticker["close"] = ticker["close"] - 200.0
+        brief["insights"]["krClose"]["000660"]["close"] += 1000.0
+        found = vc.find_inconsistencies(brief)
+        self.assertEqual(sorted(found), ["screens_differ:000660:insights", "screens_differ:005930:technical"])
+        # 오래된 브리프(technical·krClose 없음)는 비교하지 않는다
+        legacy = {key: value for key, value in brief.items() if key not in ("technical", "closeSnapshot")}
+        legacy["insights"] = {"items": [], "missing": []}
+        self.assertEqual(vc.find_inconsistencies(legacy), [])
+        # 기술적 분석 기준일이 다르면(예: 마지막 봉이 하루 전) 같은 날이 아니므로 비교하지 않는다
+        ticker["asOf"] = "2026-12-14"
+        self.assertNotIn("screens_differ:005930:technical", vc.find_inconsistencies(brief))
+
+
+class VerifyCloseUnitTests(unittest.TestCase):
+    QUOTES = [
+        {"id": "005930", "ticker": "005930.KS", "close": 172700.0, "prevClose": 175200.0},
+        {"id": "KS11", "ticker": "^KS11", "close": 5010.04, "prevClose": 4990.1},
+        {"id": "GSPC", "ticker": "^GSPC", "close": 6000.0, "prevClose": 5990.0},
+    ]
+
+    def bars(self, close: float):
+        return {"005930": [(date(2026, 12, 14), 175200.0), (date(2026, 12, 15), close)], "KOSPI": [(date(2026, 12, 14), 4990.1), (date(2026, 12, 15), 5010.04)]}
+
+    def test_match_and_mismatch(self):
+        day = date(2026, 12, 15)
+        self.assertEqual(vc.find_mismatches(self.QUOTES, self.bars(172700.0), day), [])
+        found = vc.find_mismatches(self.QUOTES, self.bars(172900.0), day)
+        self.assertEqual([m["id"] for m in found], ["005930"])
+        self.assertEqual((found[0]["briefClose"], found[0]["naverClose"]), (172700.0, 172900.0))
+
+    def test_prev_close_difference_also_counts_and_missing_day_is_skipped(self):
+        day = date(2026, 12, 15)
+        bars = self.bars(172700.0)
+        bars["005930"][0] = (date(2026, 12, 14), 175000.0)
+        self.assertEqual([m["id"] for m in vc.find_mismatches(self.QUOTES, bars, day)], ["005930"])
+        self.assertEqual(vc.find_mismatches(self.QUOTES, self.bars(1.0), date(2026, 12, 20)), [])
+
+    def test_index_tolerance_is_tight_and_us_is_ignored(self):
+        day = date(2026, 12, 15)
+        bars = self.bars(172700.0)
+        bars["KOSPI"][1] = (day, 5010.2)
+        self.assertEqual([m["id"] for m in vc.find_mismatches(self.QUOTES, bars, day)], ["KS11"])
+
+    def test_fx_states(self):
+        quotes = [{"ticker": "KRW=X", "close": 1470.0, "prevClose": 1468.0}]
+        rows = [(date(2026, 12, 11), 1468.0), (date(2026, 12, 14), 1470.0)]
+        self.assertEqual(vc.check_fx(quotes, rows, date(2026, 12, 14))["state"], "pending")
+        rows.append((date(2026, 12, 15), 1472.0))
+        self.assertEqual(vc.check_fx(quotes, rows, date(2026, 12, 14))["state"], "ok")
+        self.assertEqual(vc.check_fx([{"ticker": "KRW=X", "close": 1471.0, "prevClose": 1468.0}], rows, date(2026, 12, 14))["state"], "mismatch")
+        self.assertEqual(vc.check_fx([], rows, date(2026, 12, 14))["state"], "none")
+        self.assertEqual(vc.check_fx(quotes, rows, date(2026, 12, 1))["state"], "unavailable")
+
+    def test_legacy_tags(self):
+        self.assertEqual(vc.legacy_tags(["#마감브리핑"], ""), ["legacy_hashtag"])
+        self.assertEqual(vc.legacy_tags([], "글 #마감브리핑 끝"), ["legacy_hashtag"])
+        self.assertEqual(vc.legacy_tags(["#장마감츄르"], "글"), [])
 
 
 class PriceBasisWordingTests(unittest.TestCase):
-    def basis(self, applied: dict, krx: bool, partial: bool, naver: bool = True) -> str:
-        saved = dict(generate.PRICE_SOURCE)
-        try:
-            generate.PRICE_SOURCE.update({"naver": naver, "krx": krx, "krxPartial": partial, "krxApplied": applied, "fxNaver": False})
-            return generate.kr_price_basis_text()
-        finally:
-            generate.PRICE_SOURCE.clear()
-            generate.PRICE_SOURCE.update(saved)
+    """한국 종목 출처 문구: 전부 네이버 / 일부만 네이버(누가 어디서 왔는지) / 하나도 없음."""
 
-    def test_all_applied_uses_full_wording(self):
-        self.assertEqual(self.basis({"005930": True, "000660": True}, True, False), generate.KRX_BASIS_ALL)
+    def setUp(self):
+        saved = {key: generate.PRICE_SOURCE.get(key) for key in ("naver", "naverIds", "yahooIds", "fxNaver", "fx")}
+        self.addCleanup(generate.PRICE_SOURCE.update, saved)
+        generate.PRICE_SOURCE.update({"fxNaver": False, "fx": None})
 
-    def test_none_applied_uses_old_wording(self):
-        self.assertEqual(self.basis({"005930": False, "000660": False}, False, False), generate.KRX_BASIS_NONE)
+    def basis(self, naver: bool, ok: list[str], no: list[str]) -> str:
+        generate.PRICE_SOURCE.update({"naver": naver, "naverIds": ok, "yahooIds": no})
+        return generate.kr_price_basis_text()
 
-    def test_partial_names_each_ticker_with_correct_particle(self):
-        text = self.basis({"005930": True, "000660": False}, False, True)
-        self.assertIn("삼성전자는 KRX 정규장 종가", text)
-        self.assertIn("SK하이닉스는 네이버 금융 일봉 종가", text)
-        text = self.basis({"005930": False, "000660": True}, False, True)
-        self.assertIn("SK하이닉스는 KRX 정규장 종가", text)
-        self.assertIn("삼성전자는 네이버 금융 일봉 종가", text)
-        self.assertIn("KRX 정규장", text)  # verify_close 가 이 문구로 KRX 기준 브리프를 알아본다
+    def test_all_naver_keeps_the_original_sentence(self):
+        self.assertEqual(self.basis(True, ["코스피", "코스닥", "삼성전자", "SK하이닉스"], []), "한국 종목: 네이버 금융(KRX 체결 종가). ")
 
-    def test_topic_particle(self):
-        self.assertEqual(generate._topic("삼성전자"), "는")
-        self.assertEqual(generate._topic("SK하이닉스"), "는")
-        self.assertEqual(generate._topic("코스피"), "는")
-        self.assertEqual(generate._topic("코스닥"), "은")
+    def test_none_naver_has_no_korean_sentence(self):
+        self.assertEqual(self.basis(False, [], ["삼성전자", "SK하이닉스"]), "")
+        self.assertFalse(generate.naver_any())
+
+    def test_partial_names_the_sources_with_correct_particles(self):
+        text = self.basis(False, ["코스피", "삼성전자"], ["SK하이닉스"])
+        self.assertEqual(
+            text,
+            "한국 종목: 코스피·삼성전자는 네이버 금융(KRX 체결 종가), SK하이닉스는 네이버를 받지 못해 Yahoo Finance 종가. ",
+        )
+        self.assertTrue(generate.naver_any())
+        self.assertEqual(generate.source_text(), "네이버 금융(KRX)·Yahoo Finance")
+        # 받침이 있는 이름은 '은'
+        text = self.basis(False, ["삼성전자", "SK하이닉스"], ["코스닥"])
+        self.assertIn("코스닥은 네이버를 받지 못해", text)
+        self.assertIn("삼성전자·SK하이닉스는 네이버 금융", text)
+
+    def test_partial_run_is_not_reported_as_all_yahoo_in_the_snapshot(self):
+        generate.PRICE_SOURCE.update({"naver": False, "naverIds": ["삼성전자"], "yahooIds": ["SK하이닉스"], "corrections": [], "closeSnapshot": {}})
+        brief = generate.build_snapshot(date(2026, 12, 15), [], {}, {}, "제목")
+        self.assertIn("삼성전자는 네이버 금융(KRX 체결 종가)", brief["priceBasis"])
+        self.assertIn("SK하이닉스는 네이버를 받지 못해 Yahoo Finance 종가", brief["priceBasis"])
+        self.assertIn("네이버 금융(KRX)", brief["sources"])
+
+    def test_josa_pairs_follow_the_final_consonant(self):
+        j = generate.insights.josa
+        self.assertEqual(j("삼성전자", "은/는"), "삼성전자는")
+        self.assertEqual(j("코스닥", "은/는"), "코스닥은")
+        self.assertEqual(j("코스닥", "이/가"), "코스닥이")
+        self.assertEqual(j("코스피", "이/가"), "코스피가")
+        self.assertEqual(j("코스닥", "을/를"), "코스닥을")
+        self.assertEqual(j("SK하이닉스", "을/를"), "SK하이닉스를")
+        self.assertEqual(j("코스피", "과/와"), "코스피와")
+        self.assertEqual(j("코스닥", "과/와"), "코스닥과")
+        self.assertEqual(j("원/달러", "은/는"), "원/달러는")
 
 
 if __name__ == "__main__":

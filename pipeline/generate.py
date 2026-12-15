@@ -178,11 +178,28 @@ RELEASE_LABELS = {
 }
 # 한국 종목 종가를 어디서 받았는지(generate()가 채운다). 푸터와 본문 문구가 실제 출처와 어긋나지 않게 한다.
 US_TICKERS = {"^GSPC", "^IXIC", "^SOX", "^TNX"}
-PRICE_SOURCE = {"naver": False, "corrections": [], "krxCloses": [], "krx": False}
+PRICE_SOURCE = {"naver": False, "corrections": [], "naverIds": [], "yahooIds": [], "closeSnapshot": {}}
+
+
+def naver_any() -> bool:
+    """네이버 일봉을 한 종목이라도 받았는가(전부 받았을 때만 'naver' 가 True)."""
+    return bool(PRICE_SOURCE.get("naverIds")) or bool(PRICE_SOURCE["naver"])
+
+
+def kr_price_basis_text() -> str:
+    """priceBasis 의 한국 종목 문장. 전부 네이버면 기존 문장, 일부만 네이버면 어느 종목이 어느 출처인지 밝힌다(조사는 받침으로 고른다)."""
+    ok = [str(name) for name in PRICE_SOURCE.get("naverIds") or []]
+    no = [str(name) for name in PRICE_SOURCE.get("yahooIds") or []]
+    if ok and no:
+        return (
+            f"한국 종목: {insights.josa('·'.join(ok), '은/는')} 네이버 금융(KRX 체결 종가), "
+            f"{insights.josa('·'.join(no), '은/는')} 네이버를 받지 못해 Yahoo Finance 종가. "
+        )
+    return "한국 종목: 네이버 금융(KRX 체결 종가). " if naver_any() else ""
 
 
 def source_text() -> str:
-    return "네이버 금융(KRX)·Yahoo Finance" if PRICE_SOURCE["naver"] else "Yahoo Finance"
+    return "네이버 금융(KRX)·Yahoo Finance" if naver_any() else "Yahoo Finance"
 
 
 def chart_footer() -> str:
@@ -1072,11 +1089,9 @@ def build_snapshot(target: date, quotes: list[dict], macro: dict, releases: dict
         "excerpt": "",
         "hashtags": HASHTAGS,
         "disclaimer": DISCLAIMER,
-        "sources": (["네이버 금융(KRX)"] if PRICE_SOURCE["naver"] else []) + ["Yahoo Finance", "FRED", "BLS"],
-        "priceBasis": (kr_price_basis_text() if PRICE_SOURCE["naver"] else "") + (("원/달러: 네이버 금융(하나은행 고시) 일별 종가. 그 외: " if (PRICE_SOURCE.get("fx") or {}).get("final", True) else "원/달러: 네이버 금융(하나은행 고시) — 고시회차가 이어지는 중이라 다음 영업일 시작 뒤 확정되는 잠정값. 그 외: ") if PRICE_SOURCE.get("fxNaver") else "그 외: " if PRICE_SOURCE["naver"] else "") + "Yahoo Finance unadjusted Close. 배당락 반영 전 시장 체결가.",
+        "sources": (["네이버 금융(KRX)"] if naver_any() else []) + ["Yahoo Finance", "FRED", "BLS"],
+        "priceBasis": kr_price_basis_text() + (("원/달러: 네이버 금융(하나은행 고시) 일별 종가. 그 외: " if (PRICE_SOURCE.get("fx") or {}).get("final", True) else "원/달러: 네이버 금융(하나은행 고시) — 고시회차가 이어지는 중이라 다음 영업일 시작 뒤 확정되는 잠정값. 그 외: ") if PRICE_SOURCE.get("fxNaver") else "그 외: " if naver_any() else "") + "Yahoo Finance unadjusted Close. 배당락 반영 전 시장 체결가.",
         "priceCorrections": PRICE_SOURCE["corrections"],
-        "krxCloses": PRICE_SOURCE["krxCloses"],
-        "krxApplied": dict(PRICE_SOURCE["krxApplied"]),
         "fx": PRICE_SOURCE.get("fx"),
         "images": images,
         "quotes": public_quotes,
@@ -1086,52 +1101,6 @@ def build_snapshot(target: date, quotes: list[dict], macro: dict, releases: dict
         "quoteOrder": [item["id"] for item in ASSETS],
         "_by_id": by_id,
     }
-
-
-KRX_BASIS_ALL = "한국 종목: KRX 정규장 종가(15:30 마감 체결가, 시간외·대체거래소 제외). 코스피·코스닥: 네이버 금융(KRX). "
-KRX_BASIS_NONE = "한국 종목: 네이버 금융(KRX 체결 종가). "
-
-
-def _topic(word: str) -> str:
-    """은/는."""
-    last = word[-1] if word else ""
-    code = ord(last)
-    return "은" if 0xAC00 <= code <= 0xD7A3 and (code - 0xAC00) % 28 else "는"
-
-
-def kr_price_basis_text() -> str:
-    """한국 종목 종가 기준 문구. 모든 종목이 KRX 정규장 종가면 전체 문구, 일부만이면 종목 이름을 적은 부분 문구, 하나도 아니면 예전 문구."""
-    if PRICE_SOURCE.get("krx"):
-        return KRX_BASIS_ALL
-    applied = PRICE_SOURCE.get("krxApplied") or {}
-    if PRICE_SOURCE.get("krxPartial") and any(applied.values()):
-        names = {spec["id"]: spec["name"] for spec in ASSETS}
-        yes = "·".join(names.get(key, key) for key, ok in applied.items() if ok)
-        no = "·".join(names.get(key, key) for key, ok in applied.items() if not ok)
-        return (
-            f"한국 종목: {yes}{_topic(yes)} KRX 정규장 종가(15:30 마감 체결가, 시간외·대체거래소 제외), "
-            f"{no}는 네이버 금융 일봉 종가(시간외·대체거래소 체결 포함 가능). 코스피·코스닥: 네이버 금융(KRX). "
-        )
-    return KRX_BASIS_NONE
-
-
-def use_krx_close(spec: dict, code: str, bars: list[tuple[date, float]], anchor: date, target: date) -> tuple[list[tuple[date, float]], bool]:
-    """한국 종목 일봉(통합 시세) 종가는 15:30 이후 시간외·NXT 체결이 섞여 시각마다 바뀐다(v18 라이브 QA: 같은 날 172,900/172,800/172,700).
-    그래서 종목은 KRX 정규장 종가(15:30 분봉)로 바꾼다. 기술적 분석 카드도 같은 값을 쓴다(technical.apply_krx_closes).
-    기준일과 직전 봉이 모두 분봉 보관 범위(최근 약 7영업일)에 있을 때만 바꾼다. 못 받으면 일봉 값 그대로이고 False 를 돌려준다."""
-    try:
-        krx_closes = naver_prices.fetch_krx_closes(code, anchor)
-        applicable = naver_prices.krx_applicable(bars, krx_closes, target)
-        bars, diffs = naver_prices.apply_krx_closes(bars, krx_closes, target)
-    except Exception as exc:  # noqa: BLE001 - 분봉을 못 받으면 일봉 종가를 그대로 쓴다
-        log(f"{spec['name']} KRX 정규장 종가(분봉)를 받지 못해 일봉 종가를 씁니다: {exc}")
-        return bars, False
-    for diff in diffs:
-        log(f"{spec['name']} {diff['date']} 종가: 네이버 일봉 {diff['daily']:,.0f} → KRX 정규장 {diff['krx']:,.0f} 채택")
-        PRICE_SOURCE["krxCloses"].append({"id": spec["id"], **diff})
-    if not applicable:
-        log(f"{spec['name']} 기준일·직전 봉의 KRX 정규장 종가가 분봉 범위에 없어 일봉 종가를 씁니다.")
-    return bars, applicable
 
 
 def generate(date_str: str | None, out_root: Path) -> dict:
@@ -1164,16 +1133,15 @@ def generate(date_str: str | None, out_root: Path) -> dict:
             raise NotTradingDay(f"{requested.isoformat()} 코스피 종가가 없습니다. 휴장일이거나 아직 마감 전입니다.")
         target = requested
     quotes = []
+    naver_prices.reset_daily_snapshot()  # 이 실행의 일봉 스냅샷을 새로 시작한다(종목·지수마다 한 번만 읽는다)
     PRICE_SOURCE["naver"] = False
     PRICE_SOURCE["corrections"] = []
-    PRICE_SOURCE["krxCloses"] = []
-    PRICE_SOURCE["krx"] = False
-    PRICE_SOURCE["krxPartial"] = False
-    PRICE_SOURCE["krxApplied"] = {}
     PRICE_SOURCE["fxNaver"] = False
     PRICE_SOURCE["fx"] = None
+    PRICE_SOURCE["naverIds"] = []
+    PRICE_SOURCE["yahooIds"] = []
+    PRICE_SOURCE["closeSnapshot"] = {}
     naver_ok: list[bool] = []
-    krx_ok: list[bool] = []
     for spec in ASSETS:
         bars = extract_bars(frame, spec["ticker"])
         index_code = naver_prices.naver_index_code(spec["ticker"])
@@ -1208,20 +1176,22 @@ def generate(date_str: str | None, out_root: Path) -> dict:
                 naver_bars = naver_prices.fetch_naver_bars(code, start, anchor, index=bool(index_code))
                 bars, diffs = naver_prices.prefer_naver(bars, naver_bars)
                 naver_ok.append(True)
-                if not index_code:
-                    bars, krx_applied = use_krx_close(spec, code, bars, anchor, target)
-                    krx_ok.append(krx_applied)
-                    PRICE_SOURCE["krxApplied"][spec["id"]] = krx_applied
+                PRICE_SOURCE["naverIds"].append(spec["name"])
+                # 이번 실행이 한 번 읽은 기준일 종가. 인사이트·기술적 분석도 같은 읽기를 나눠 쓰고, 재확인(verify_close)이 화면 간 일치를 이 값으로 본다.
+                snap_close = dict(naver_bars).get(target)
+                if snap_close is not None:
+                    PRICE_SOURCE["closeSnapshot"][spec["id"]] = {"date": target.isoformat(), "close": snap_close}
                 # 한 달 치가 모두 다를 수 있어 로그·data.json 에는 기준일 직전 일주일만 남긴다(나머지는 개수만)
                 recent_from = (target - timedelta(days=7)).isoformat()
                 recent = [diff for diff in diffs if diff["date"] >= recent_from]
                 for diff in recent:
-                    log(f"{spec['name']} {diff['date']} 종가 불일치: Yahoo {diff['yahoo']:,.0f} → 네이버 일봉 {diff['naver']:,.0f} 채택")
+                    log(f"{spec['name']} {diff['date']} 종가 불일치: Yahoo {diff['yahoo']:,.0f} → 네이버(KRX) {diff['naver']:,.0f} 채택")
                     PRICE_SOURCE["corrections"].append({"id": spec["id"], **diff})
                 if len(diffs) > len(recent):
-                    log(f"{spec['name']} 그 이전 {len(diffs) - len(recent)}일도 Yahoo와 달라 네이버 일봉 값으로 바꿨습니다.")
+                    log(f"{spec['name']} 그 이전 {len(diffs) - len(recent)}일도 Yahoo와 달라 네이버(KRX) 값으로 바꿨습니다.")
             except Exception as exc:  # noqa: BLE001 - 네이버가 막히면 Yahoo 값으로 계속한다
                 naver_ok.append(False)
+                PRICE_SOURCE["yahooIds"].append(spec["name"])
                 log(f"{spec['name']} 네이버 시세를 받지 못해 Yahoo 값을 씁니다: {exc}")
         if spec["ticker"] in US_TICKERS:
             # 미국 값은 D 16:30 KST 에 끝나 있는 세션(D 의 전날까지)만 쓴다. 다시 만드는 시각과 무관하게 같은 값이 나오게 하고,
@@ -1230,8 +1200,6 @@ def generate(date_str: str | None, out_root: Path) -> dict:
         current, previous, history = bars_asof(bars, target)
         quotes.append(present_quote(spec, current, previous, history))
     PRICE_SOURCE["naver"] = bool(naver_ok) and all(naver_ok)
-    PRICE_SOURCE["krx"] = bool(krx_ok) and all(krx_ok)
-    PRICE_SOURCE["krxPartial"] = any(krx_ok) and not all(krx_ok)
     by_id = {quote["id"]: quote for quote in quotes}
     log("FRED와 BLS 일정을 가져옵니다.")
     macro = fetch_macro(target)
@@ -1285,6 +1253,7 @@ def generate(date_str: str | None, out_root: Path) -> dict:
     snapshot["insights"] = {
         "items": [{key: item[key] for key in ("key", "category", "label", "title", "text", "number", "asOf", "tone")} for item in insights_result.get("items", [])],
         "missing": insights_result.get("missing", []),
+        "krClose": insights_result.get("krClose", {}),
     }
     try:
         technical_result = technical.build_for_brief(target)
@@ -1292,6 +1261,7 @@ def generate(date_str: str | None, out_root: Path) -> dict:
         log(f"기술적 분석 계산 실패: {exc}")
         technical_result = technical.empty_report(target)
     snapshot["technical"] = technical_result
+    snapshot["closeSnapshot"] = dict(PRICE_SOURCE["closeSnapshot"])
     (out_dir / "post.md").write_text(post, encoding="utf-8")
     (out_dir / "data.json").write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     log(f"저장: {out_dir}")

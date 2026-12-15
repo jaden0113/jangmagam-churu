@@ -51,6 +51,32 @@ def find_mismatches(quotes: list[dict], bars_by_code: dict[str, list[tuple[date,
     return out
 
 
+def find_inconsistencies(brief: dict, tolerance: float = 0.5) -> list[str]:
+    """한 브리프 안에서 같은 날 같은 종목의 종가가 화면마다 다른지 본다(홈 타일·헤드라인 = quotes, 기술적 분석 마지막 봉 = technical,
+    인사이트가 쓴 종가 = insights.krClose). 한 번 만들 때 일봉을 한 번만 읽어 나눠 쓰므로 정상이면 모두 같다.
+    다르면 'screens_differ:종목:화면' 문자열을 돌려주고, 호출한 쪽이 브리프를 통째로 다시 만든다(화면별로 따로 고치지 않는다).
+    technical·krClose 가 없는 옛 브리프는 비교하지 않는다. 지수는 소수 둘째 자리까지 쓰므로 허용 오차를 0.006 으로 줄인다."""
+    out: list[str] = []
+    quotes = {str(q.get("id")): q for q in brief.get("quotes", []) if q.get("close") is not None}
+    for ticker in (brief.get("technical") or {}).get("tickers", []):
+        quote = quotes.get(str(ticker.get("id")))
+        if not quote or not ticker.get("ok") or ticker.get("close") is None or ticker.get("market") != "KR":
+            continue
+        code = code_of(str(quote.get("ticker", "")))
+        if not code or ticker.get("asOf") != quote.get("date", brief.get("date")):
+            continue
+        tol = 0.006 if code in naver_prices.INDEX_CODES.values() else tolerance
+        if abs(float(ticker["close"]) - float(quote["close"])) > tol:
+            out.append(f"screens_differ:{quote['id']}:technical")
+    for code, item in ((brief.get("insights") or {}).get("krClose") or {}).items():
+        quote = quotes.get(str(code))
+        if not quote or item.get("date") != brief.get("date"):
+            continue
+        if abs(float(item["close"]) - float(quote["close"])) > tolerance:
+            out.append(f"screens_differ:{quote['id']}:insights")
+    return out
+
+
 def check_fx(quotes: list[dict], rows: list[tuple[date, float]], day: date, tolerance: float = 0.005) -> dict:
     """브리프의 원/달러(close·prevClose)를 네이버 하나은행 고시 일별 계열과 대조한다.
     고시는 영업일 단위로 마지막 고시회차까지 이어지고 목록의 마지막 행은 그 값을 따라 움직인다(자정 이후에도).
@@ -98,27 +124,15 @@ def main() -> int:
     quotes = brief.get("quotes", [])
     post = Path(args.out) / args.date / "post.md"
     stale = legacy_tags(brief.get("hashtags", []), post.read_text(encoding="utf-8") if post.exists() else "")
+    stale += find_inconsistencies(brief)
     bars_by_code: dict[str, list[tuple[date, float]]] = {}
     errors: list[str] = []
-    # v19.2 부터 한국 종목 종가는 KRX 정규장 종가(15:30 분봉)다. 그 기준으로 만든 브리프는 같은 기준으로 대조한다.
-    # 분봉 보관 범위(최근 약 7영업일)를 지난 날은 대조할 수 없어 건너뛴다(일봉 종가와 비교하면 NXT 체결 때문에 늘 달라 보인다).
-    krx_basis = "KRX 정규장" in str(brief.get("priceBasis", ""))
-    # 일부 종목만 KRX 기준이면(v19.2 2회차) 종목별로 본다. krxApplied 가 없는 예전 파일은 문구만 보고 모두 같은 기준으로 본다.
-    krx_applied = brief.get("krxApplied") if isinstance(brief.get("krxApplied"), dict) else None
     for quote in quotes:
         code = code_of(str(quote.get("ticker", "")))
         if not code or code in bars_by_code:
             continue
         try:
-            is_index = code in naver_prices.INDEX_CODES.values()
-            bars = naver_prices.fetch_naver_bars(code, day - timedelta(days=14), day + timedelta(days=1), index=is_index)
-            ticker_krx = krx_basis and (krx_applied is None or bool(krx_applied.get(str(quote.get("id", "")), False)))
-            if ticker_krx and not is_index:
-                closes = naver_prices.fetch_krx_closes(code, day)
-                if not naver_prices.krx_applicable(bars, closes, day):
-                    continue
-                bars, _ = naver_prices.apply_krx_closes(bars, closes, day)
-            bars_by_code[code] = bars
+            bars_by_code[code] = naver_prices.fetch_naver_bars(code, day - timedelta(days=14), day + timedelta(days=1), index=code in naver_prices.INDEX_CODES.values())
         except Exception as exc:  # noqa: BLE001 - 네이버가 안 되면 확인하지 못한 것으로 둔다(재생성하지 않음)
             errors.append(f"{code}: {type(exc).__name__}")
     mismatches = find_mismatches(quotes, bars_by_code, day)

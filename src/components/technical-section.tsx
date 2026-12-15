@@ -23,7 +23,7 @@ function TickerCard({ ticker }: { ticker: TechnicalTicker }) {
     );
   }
   const source = ticker.source ? SOURCE_LABEL[ticker.source] ?? ticker.source : null;
-  const sourceNote = source ? `${source}${ticker.adjusted ? " · 수정주가" : ""}${ticker.krxClose ? " · 최근 종가 KRX" : ""}` : null;
+  const sourceNote = source ? `${source}${ticker.adjusted ? " · 수정주가" : ""}` : null;
   return (
     <article className="min-w-0 rounded-xl border border-border bg-background px-3 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">

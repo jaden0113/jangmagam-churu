@@ -783,7 +783,7 @@ def _volume_block(volumes: list[float | None]) -> dict | None:
     return {"today": today, "avg20": avg, "ratio": ratio, "ratioText": f"{ratio:.2f}배", "state": state}
 
 
-def to_public(row: dict, source: str | None, adjusted: bool | None, krx_close: bool = False) -> dict:
+def to_public(row: dict, source: str | None, adjusted: bool | None) -> dict:
     if not row.get("ok"):
         return {
             "id": row["id"],
@@ -798,8 +798,6 @@ def to_public(row: dict, source: str | None, adjusted: bool | None, krx_close: b
     public = {key: value for key, value in row.items() if key != "signals"}
     public["source"] = source
     public["adjusted"] = adjusted
-    # 최근 봉의 종가를 KRX 정규장 종가로 실제로 바꿨으면 True. 화면 출처 라벨에 "최근 종가 KRX" 를 붙인다.
-    public["krxClose"] = bool(krx_close)
     public["message"] = None
     return public
 
@@ -833,7 +831,7 @@ def build_for_brief(target: date, *, now: datetime | None = None, fetch=None) ->
     now = now or datetime.now(KST)
     loader = fetch or fetch_bars
     analyzed: list[dict] = []
-    chosen: list[tuple[str | None, bool | None, bool]] = []
+    chosen: list[tuple[str | None, bool | None]] = []
     for spec in TICKERS:
         try:
             loaded = loader(spec, target, now)
@@ -842,26 +840,25 @@ def build_for_brief(target: date, *, now: datetime | None = None, fetch=None) ->
             loaded = None
         if not loaded:
             analyzed.append(missing_ticker(spec))
-            chosen.append((None, None, False))
+            chosen.append((None, None))
             log(f"{spec['name']}: {MISSING}")
             continue
-        bars, source, adjusted = loaded[0], loaded[1], loaded[2]
-        krx_close = bool(loaded[3]) if len(loaded) > 3 else False
+        bars, source, adjusted = loaded
         try:
             row = analyze_bars(spec, bars)
         except Exception as exc:  # noqa: BLE001
             log(f"{spec['name']} 계산 실패: {exc}")
             analyzed.append(missing_ticker(spec))
-            chosen.append((None, None, False))
+            chosen.append((None, None))
             continue
         analyzed.append(row)
-        chosen.append((source, adjusted, krx_close))
+        chosen.append((source, adjusted))
         log(f"{spec['name']}: {source} {row['bars']}봉 {row['asOf']} adjusted={adjusted}")
     return {
         "asOf": target.isoformat(),
         "disclaimer": DISCLAIMER,
         "strongest": pick_strongest(analyzed),
-        "tickers": [to_public(row, source, adjusted, krx) for row, (source, adjusted, krx) in zip(analyzed, chosen)],
+        "tickers": [to_public(row, source, adjusted) for row, (source, adjusted) in zip(analyzed, chosen)],
     }
 
 
@@ -1034,41 +1031,66 @@ def fetch_yfinance(spec: dict, start: date, end: date) -> list[Bar]:
     return _silence(lambda: _with_timeout(load))
 
 
+def naver_bar(row: dict) -> Bar | None:
+    """네이버 일봉 행 하나를 Bar 로. 읽을 수 없는 행은 None."""
+    try:
+        day = datetime.strptime(str(row["localDate"]), "%Y%m%d").date()
+        close = float(row["closePrice"])
+        high = float(row["highPrice"])
+        low = float(row["lowPrice"])
+        open_ = float(row.get("openPrice") or close)
+        raw_volume = row.get("accumulatedTradingVolume")
+        volume = None if raw_volume in (None, "") else float(raw_volume)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return Bar(day, open_, high, low, close, volume)
+
+
 def fetch_naver(spec: dict, start: date, end: date) -> list[Bar]:
+    """네이버 일봉. 같은 실행의 다른 소비자(홈 타일·헤드라인·인사이트)와 같은 한 번의 읽기(naver_prices.daily_rows)를 나눠 쓴다."""
     code = spec.get("naver")
     if not code:
         raise RuntimeError("네이버 코드 없음")
-    url = (naver_prices.INDEX_CHART_URL if spec.get("index") else naver_prices.CHART_URL).format(code=code)
 
     def load():
-        import requests
-
-        response = requests.get(
-            url,
-            params={"startDateTime": start.strftime("%Y%m%d"), "endDateTime": end.strftime("%Y%m%d")},
-            headers=naver_prices.HEADERS,
-            timeout=20,
-        )
-        response.raise_for_status()
-        rows = response.json()
-        if not isinstance(rows, list):
-            raise RuntimeError("네이버 일봉 형식 오류")
-        bars: list[Bar] = []
-        for row in rows:
-            try:
-                day = datetime.strptime(str(row["localDate"]), "%Y%m%d").date()
-                close = float(row["closePrice"])
-                high = float(row["highPrice"])
-                low = float(row["lowPrice"])
-                open_ = float(row.get("openPrice") or close)
-                raw_volume = row.get("accumulatedTradingVolume")
-                volume = None if raw_volume in (None, "") else float(raw_volume)
-            except (KeyError, TypeError, ValueError):
-                continue
-            bars.append(Bar(day, open_, high, low, close, volume))
-        return bars
+        rows = naver_prices.rows_between(naver_prices.daily_rows(code, end, index=bool(spec.get("index")), timeout=20), start, end)
+        return [bar for bar in (naver_bar(row) for row in rows) if bar is not None]
 
     return _with_timeout(load, timeout=25)
+
+
+SNAPSHOT_MAX_GAP = 0.05  # 스냅샷 종가와 5% 넘게 다르면(분할·배당 조정 등) 덮어쓰지 않는다
+
+
+def apply_daily_snapshot(spec: dict, bars: list[Bar], target: date, rows: list[dict] | None = None) -> tuple[list[Bar], bool]:
+    """한국 종목·지수의 마지막 봉을 이번 실행의 네이버 일봉 스냅샷 값으로 맞춘다.
+    pykrx(네이버 fchart)·yfinance 는 같은 '오늘 봉'을 다른 시각에 따로 받아 홈 타일·헤드라인과 종가가 달라질 수 있다(172,900 ↔ 172,800).
+    브리프 생성이 한 번 받은 일봉(naver_prices.daily_rows) 행의 시가·고가·저가·종가를 그 날짜 봉에 쓴다. 거래량은 원래 봉에 있을 때만 바꾼다.
+    스냅샷에 그 날짜 행이 없거나 마지막 봉이 아니면, 또는 5% 넘게 다르면 그대로 둔다. (바뀐 봉이 있는 목록, 바꿨는지)"""
+    if spec["market"] != "KR" or not spec.get("naver") or not bars:
+        return bars, False
+    try:
+        found = rows if rows is not None else naver_prices.daily_rows(spec["naver"], target, index=bool(spec.get("index")))
+    except Exception as exc:  # noqa: BLE001 - 일봉을 못 받으면 받은 봉을 그대로 쓴다
+        log(f"{spec['name']} 네이버 일봉 스냅샷을 받지 못해 받은 봉을 씁니다: {type(exc).__name__}: {exc}")
+        return bars, False
+    last = bars[-1]
+    snap = next((bar for bar in (naver_bar(row) for row in found) if bar is not None and bar.day == last.day), None)
+    if snap is None or abs(snap.close - last.close) > last.close * SNAPSHOT_MAX_GAP:
+        return bars, False
+    volume = snap.volume if (last.volume is not None and snap.volume is not None) else last.volume
+    merged = replace(
+        last,
+        open=snap.open,
+        high=max(snap.high, snap.close),
+        low=min(snap.low, snap.close),
+        close=snap.close,
+        volume=volume,
+    )
+    if merged == last:
+        return bars, False
+    log(f"{spec['name']} 마지막 봉({last.day})을 이번 실행의 네이버 일봉 스냅샷 {snap.close:,.2f} 으로 맞춤(받은 값 {last.close:,.2f})")
+    return bars[:-1] + [merged], True
 
 
 def fetch_bars(spec: dict, target: date, now: datetime) -> tuple[list[Bar], str, bool] | None:
@@ -1099,32 +1121,5 @@ def fetch_bars(spec: dict, target: date, now: datetime) -> tuple[list[Bar], str,
     source, bars, adjusted = picked
     if bars[-1].day < expected:
         log(f"{spec['name']} 마지막 봉 {bars[-1].day} 가 기대한 {expected} 보다 앞섭니다({source})")
-    bars, krx_changed = apply_krx_closes(spec, bars, target)
-    return bars, source, adjusted, krx_changed > 0
-
-
-def apply_krx_closes(spec: dict, bars: list[Bar], target: date, closes: dict[date, float] | None = None) -> tuple[list[Bar], int]:
-    """한국 종목(지수 제외)의 일봉 종가를 브리프 본문과 같은 KRX 정규장 종가(15:30 분봉)로 맞춘다.
-    일봉(통합 시세) 종가는 15:30 이후 시간외·NXT 체결이 섞여 시각마다 바뀌어, 같은 날 홈 타일과 달라졌다(v18 라이브 QA).
-    기준일과 직전 봉이 모두 분봉 보관 범위에 있을 때만 바꾸고, 못 받으면 그대로 둔다. 바뀐 봉은 고가·저가 범위를 넘으면 넓힌다."""
-    if spec["market"] != "KR" or spec.get("index") or not spec.get("naver"):
-        return bars, 0
-    try:
-        found = closes if closes is not None else naver_prices.fetch_krx_closes(spec["naver"], target)
-    except Exception as exc:  # noqa: BLE001 - 분봉을 못 받으면 받은 일봉을 그대로 쓴다
-        log(f"{spec['name']} KRX 정규장 종가(분봉)를 받지 못해 일봉 종가를 씁니다: {type(exc).__name__}: {exc}")
-        return bars, 0
-    if not naver_prices.krx_applicable([(bar.day, bar.close) for bar in bars], found, target):
-        return bars, 0
-    out: list[Bar] = []
-    changed = 0
-    for bar in bars:
-        krx = found.get(bar.day)
-        if krx is not None and 0.5 < abs(krx - bar.close) <= bar.close * naver_prices.KRX_MAX_GAP:
-            out.append(replace(bar, close=krx, high=max(bar.high, krx), low=min(bar.low, krx)))
-            changed += 1
-        else:
-            out.append(bar)
-    if changed:
-        log(f"{spec['name']} 최근 {changed}개 봉의 종가를 KRX 정규장 종가로 맞춤")
-    return out, changed
+    bars, _ = apply_daily_snapshot(spec, bars, target)
+    return bars, source, adjusted
