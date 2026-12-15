@@ -103,6 +103,8 @@ def main() -> int:
     # v19.2 부터 한국 종목 종가는 KRX 정규장 종가(15:30 분봉)다. 그 기준으로 만든 브리프는 같은 기준으로 대조한다.
     # 분봉 보관 범위(최근 약 7영업일)를 지난 날은 대조할 수 없어 건너뛴다(일봉 종가와 비교하면 NXT 체결 때문에 늘 달라 보인다).
     krx_basis = "KRX 정규장" in str(brief.get("priceBasis", ""))
+    # 일부 종목만 KRX 기준이면(v19.2 2회차) 종목별로 본다. krxApplied 가 없는 예전 파일은 문구만 보고 모두 같은 기준으로 본다.
+    krx_applied = brief.get("krxApplied") if isinstance(brief.get("krxApplied"), dict) else None
     for quote in quotes:
         code = code_of(str(quote.get("ticker", "")))
         if not code or code in bars_by_code:
@@ -110,7 +112,8 @@ def main() -> int:
         try:
             is_index = code in naver_prices.INDEX_CODES.values()
             bars = naver_prices.fetch_naver_bars(code, day - timedelta(days=14), day + timedelta(days=1), index=is_index)
-            if krx_basis and not is_index:
+            ticker_krx = krx_basis and (krx_applied is None or bool(krx_applied.get(str(quote.get("id", "")), False)))
+            if ticker_krx and not is_index:
                 closes = naver_prices.fetch_krx_closes(code, day)
                 if not naver_prices.krx_applicable(bars, closes, day):
                     continue

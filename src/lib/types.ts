@@ -88,6 +88,8 @@ export type TechnicalTicker = {
   ok: boolean;
   source: "pykrx" | "yfinance" | "naver" | null;
   adjusted?: boolean | null;
+  /** 최근 봉의 종가를 KRX 정규장 종가(15:30)로 실제로 바꿨으면 true. 출처 라벨에 "최근 종가 KRX" 를 붙인다. */
+  krxClose?: boolean | null;
   asOf: string | null;
   asOfText?: string;
   message: string | null;

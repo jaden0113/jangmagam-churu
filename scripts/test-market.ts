@@ -934,3 +934,13 @@ console.log("v19.1 qa intraday note / url redaction ok");
   assert.equal(wideIndex(8), -1);
 }
 console.log("v19.2 qa macd label / home wide tile ok");
+
+// v19.2 2회차: TA 출처 라벨에 KRX 종가 보정 표시(보정이 실제로 적용된 종목만)
+{
+  const { readFileSync } = await import("node:fs");
+  const ta = readFileSync(new URL("../src/components/technical-section.tsx", import.meta.url), "utf8");
+  assert.ok(ta.includes("최근 종가 KRX") && ta.includes("ticker.krxClose ?"), "krxClose 가 true 일 때만 라벨에 붙인다");
+  const types = readFileSync(new URL("../src/lib/types.ts", import.meta.url), "utf8");
+  assert.ok(types.includes("krxClose?: boolean | null"));
+}
+console.log("v19.2 rev2 krx label ok");

@@ -1073,9 +1073,10 @@ def build_snapshot(target: date, quotes: list[dict], macro: dict, releases: dict
         "hashtags": HASHTAGS,
         "disclaimer": DISCLAIMER,
         "sources": (["네이버 금융(KRX)"] if PRICE_SOURCE["naver"] else []) + ["Yahoo Finance", "FRED", "BLS"],
-        "priceBasis": (("한국 종목: KRX 정규장 종가(15:30 마감 체결가, 시간외·대체거래소 제외). 코스피·코스닥: 네이버 금융(KRX). " if PRICE_SOURCE.get("krx") else "한국 종목: 네이버 금융(KRX 체결 종가). ") if PRICE_SOURCE["naver"] else "") + (("원/달러: 네이버 금융(하나은행 고시) 일별 종가. 그 외: " if (PRICE_SOURCE.get("fx") or {}).get("final", True) else "원/달러: 네이버 금융(하나은행 고시) — 고시회차가 이어지는 중이라 다음 영업일 시작 뒤 확정되는 잠정값. 그 외: ") if PRICE_SOURCE.get("fxNaver") else "그 외: " if PRICE_SOURCE["naver"] else "") + "Yahoo Finance unadjusted Close. 배당락 반영 전 시장 체결가.",
+        "priceBasis": (kr_price_basis_text() if PRICE_SOURCE["naver"] else "") + (("원/달러: 네이버 금융(하나은행 고시) 일별 종가. 그 외: " if (PRICE_SOURCE.get("fx") or {}).get("final", True) else "원/달러: 네이버 금융(하나은행 고시) — 고시회차가 이어지는 중이라 다음 영업일 시작 뒤 확정되는 잠정값. 그 외: ") if PRICE_SOURCE.get("fxNaver") else "그 외: " if PRICE_SOURCE["naver"] else "") + "Yahoo Finance unadjusted Close. 배당락 반영 전 시장 체결가.",
         "priceCorrections": PRICE_SOURCE["corrections"],
         "krxCloses": PRICE_SOURCE["krxCloses"],
+        "krxApplied": dict(PRICE_SOURCE["krxApplied"]),
         "fx": PRICE_SOURCE.get("fx"),
         "images": images,
         "quotes": public_quotes,
@@ -1085,6 +1086,33 @@ def build_snapshot(target: date, quotes: list[dict], macro: dict, releases: dict
         "quoteOrder": [item["id"] for item in ASSETS],
         "_by_id": by_id,
     }
+
+
+KRX_BASIS_ALL = "한국 종목: KRX 정규장 종가(15:30 마감 체결가, 시간외·대체거래소 제외). 코스피·코스닥: 네이버 금융(KRX). "
+KRX_BASIS_NONE = "한국 종목: 네이버 금융(KRX 체결 종가). "
+
+
+def _topic(word: str) -> str:
+    """은/는."""
+    last = word[-1] if word else ""
+    code = ord(last)
+    return "은" if 0xAC00 <= code <= 0xD7A3 and (code - 0xAC00) % 28 else "는"
+
+
+def kr_price_basis_text() -> str:
+    """한국 종목 종가 기준 문구. 모든 종목이 KRX 정규장 종가면 전체 문구, 일부만이면 종목 이름을 적은 부분 문구, 하나도 아니면 예전 문구."""
+    if PRICE_SOURCE.get("krx"):
+        return KRX_BASIS_ALL
+    applied = PRICE_SOURCE.get("krxApplied") or {}
+    if PRICE_SOURCE.get("krxPartial") and any(applied.values()):
+        names = {spec["id"]: spec["name"] for spec in ASSETS}
+        yes = "·".join(names.get(key, key) for key, ok in applied.items() if ok)
+        no = "·".join(names.get(key, key) for key, ok in applied.items() if not ok)
+        return (
+            f"한국 종목: {yes}{_topic(yes)} KRX 정규장 종가(15:30 마감 체결가, 시간외·대체거래소 제외), "
+            f"{no}는 네이버 금융 일봉 종가(시간외·대체거래소 체결 포함 가능). 코스피·코스닥: 네이버 금융(KRX). "
+        )
+    return KRX_BASIS_NONE
 
 
 def use_krx_close(spec: dict, code: str, bars: list[tuple[date, float]], anchor: date, target: date) -> tuple[list[tuple[date, float]], bool]:
@@ -1140,6 +1168,8 @@ def generate(date_str: str | None, out_root: Path) -> dict:
     PRICE_SOURCE["corrections"] = []
     PRICE_SOURCE["krxCloses"] = []
     PRICE_SOURCE["krx"] = False
+    PRICE_SOURCE["krxPartial"] = False
+    PRICE_SOURCE["krxApplied"] = {}
     PRICE_SOURCE["fxNaver"] = False
     PRICE_SOURCE["fx"] = None
     naver_ok: list[bool] = []
@@ -1181,6 +1211,7 @@ def generate(date_str: str | None, out_root: Path) -> dict:
                 if not index_code:
                     bars, krx_applied = use_krx_close(spec, code, bars, anchor, target)
                     krx_ok.append(krx_applied)
+                    PRICE_SOURCE["krxApplied"][spec["id"]] = krx_applied
                 # 한 달 치가 모두 다를 수 있어 로그·data.json 에는 기준일 직전 일주일만 남긴다(나머지는 개수만)
                 recent_from = (target - timedelta(days=7)).isoformat()
                 recent = [diff for diff in diffs if diff["date"] >= recent_from]
@@ -1200,6 +1231,7 @@ def generate(date_str: str | None, out_root: Path) -> dict:
         quotes.append(present_quote(spec, current, previous, history))
     PRICE_SOURCE["naver"] = bool(naver_ok) and all(naver_ok)
     PRICE_SOURCE["krx"] = bool(krx_ok) and all(krx_ok)
+    PRICE_SOURCE["krxPartial"] = any(krx_ok) and not all(krx_ok)
     by_id = {quote["id"]: quote for quote in quotes}
     log("FRED와 BLS 일정을 가져옵니다.")
     macro = fetch_macro(target)

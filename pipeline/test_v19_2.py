@@ -193,7 +193,8 @@ class TechnicalCloseTests(unittest.TestCase):
         bars = trading_bars(date(2026, 12, 15), 220, start_close=170000.0, step=10.0)
         bars[-1] = ta.Bar(bars[-1].day, 172000.0, 176400.0, 169400.0, 172900.0, 20422218.0)
         krx = {bars[-3].day: bars[-3].close, bars[-2].day: bars[-2].close, bars[-1].day: 171700.0}
-        out = ta.apply_krx_closes(spec, bars, date(2026, 12, 15), closes=krx)
+        out, changed = ta.apply_krx_closes(spec, bars, date(2026, 12, 15), closes=krx)
+        self.assertEqual(changed, 1)
         self.assertEqual(out[-1].close, 171700.0)
         self.assertEqual(out[-1].low, 169400.0)
         self.assertEqual(out[-2], bars[-2])
@@ -206,21 +207,22 @@ class TechnicalCloseTests(unittest.TestCase):
         last = bars[-1]
         bars[-1] = ta.Bar(last.day, last.close, last.close + 100, last.close - 100, last.close, 1.0)
         krx = {bars[-2].day: bars[-2].close, bars[-1].day: last.close - 300}
-        out = ta.apply_krx_closes(spec, bars, date(2026, 12, 15), closes=krx)
+        out, changed = ta.apply_krx_closes(spec, bars, date(2026, 12, 15), closes=krx)
+        self.assertEqual(changed, 1)
         self.assertEqual(out[-1].close, last.close - 300)
         self.assertEqual(out[-1].low, last.close - 300)
 
     def test_indexes_us_and_missing_prev_are_left_alone(self):
         bars = trading_bars(date(2026, 12, 15), 80, start_close=170000.0, step=10.0)
         krx = {bars[-1].day: bars[-1].close - 500}
-        self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["KS11"], bars, date(2026, 12, 15), closes=krx), bars)
-        self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["NVDA"], bars, date(2026, 12, 15), closes=krx), bars)
-        self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["005930"], bars, date(2026, 12, 15), closes=krx), bars)
+        self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["KS11"], bars, date(2026, 12, 15), closes=krx), (bars, 0))
+        self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["NVDA"], bars, date(2026, 12, 15), closes=krx), (bars, 0))
+        self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["005930"], bars, date(2026, 12, 15), closes=krx), (bars, 0))
 
     def test_minute_fetch_failure_keeps_daily_bars(self):
         bars = trading_bars(date(2026, 12, 15), 80, start_close=170000.0, step=10.0)
         with mock.patch.object(np_, "fetch_krx_closes", side_effect=RuntimeError("down")):
-            self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["005930"], bars, date(2026, 12, 15)), bars)
+            self.assertEqual(ta.apply_krx_closes(ta.TICKER_BY_ID["005930"], bars, date(2026, 12, 15)), (bars, 0))
 
 
 class FreshSourceTests(unittest.TestCase):
@@ -263,7 +265,8 @@ class FreshSourceTests(unittest.TestCase):
             return fresh
 
         with mock.patch.object(ta, "fetch_pykrx", fake_pykrx), mock.patch.object(ta, "fetch_yfinance", fake_yf), mock.patch.object(ta, "fetch_naver", fake_naver):
-            bars, source, _ = ta.fetch_bars(spec, date(2026, 12, 14), self.NOW)
+            bars, source, _, krx_close = ta.fetch_bars(spec, date(2026, 12, 14), self.NOW)
+        self.assertFalse(krx_close)
         self.assertEqual(calls, ["pykrx", "yfinance", "naver"])
         self.assertEqual((source, bars[-1].day), ("naver", date(2026, 12, 14)))
 
@@ -271,7 +274,7 @@ class FreshSourceTests(unittest.TestCase):
         spec = ta.TICKER_BY_ID["NVDA"]
         fresh = trading_bars(date(2026, 12, 11), 300, market="US")
         with mock.patch.object(ta, "fetch_yfinance", return_value=fresh):
-            bars, source, _ = ta.fetch_bars(spec, date(2026, 12, 14), self.NOW)
+            bars, source, _, _krx = ta.fetch_bars(spec, date(2026, 12, 14), self.NOW)
         self.assertEqual((source, bars[-1].day), ("yfinance", date(2026, 12, 11)))
 
     def test_fetch_bars_applies_krx_close_for_stock(self):
@@ -281,7 +284,8 @@ class FreshSourceTests(unittest.TestCase):
         krx = {bars[-2].day: bars[-2].close, bars[-1].day: 171700.0}
         now = datetime(2026, 12, 15, 17, 0, tzinfo=KST)
         with mock.patch.object(ta, "fetch_pykrx", return_value=(bars, True)), mock.patch.object(np_, "fetch_krx_closes", return_value=krx):
-            out, source, adjusted = ta.fetch_bars(spec, date(2026, 12, 15), now)
+            out, source, adjusted, krx_close = ta.fetch_bars(spec, date(2026, 12, 15), now)
+            self.assertTrue(krx_close)
         self.assertEqual((source, adjusted, out[-1].close), ("pykrx", True, 171700.0))
 
 
@@ -387,6 +391,88 @@ class RequirementsTests(unittest.TestCase):
             except metadata.PackageNotFoundError:
                 continue
             self.assertEqual(installed, version, f"{name}: 설치 {installed} ≠ requirements {version}")
+
+
+def _stock_bars() -> list[ta.Bar]:
+    bars = trading_bars(date(2026, 12, 15), 300, start_close=170000.0, step=10.0)
+    bars[-1] = ta.Bar(bars[-1].day, 172000.0, 176400.0, 169400.0, 172900.0, 20422218.0)
+    return bars
+
+
+class KrxLabelTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 15, 17, 0, tzinfo=KST)
+
+    def report(self, krx: dict) -> dict:
+        bars = _stock_bars()
+
+        def fake_pykrx(spec, start, end):
+            return (bars, True) if spec["id"] == "005930" else (trading_bars(date(2026, 12, 15), 300), False)
+
+        def fake_yf(spec, start, end):
+            if spec["market"] == "KR":
+                return trading_bars(date(2026, 12, 15), 300)
+            return trading_bars(date(2026, 12, 12), 300, market="US")
+
+        with mock.patch.object(ta, "fetch_pykrx", fake_pykrx), \
+                mock.patch.object(ta, "fetch_yfinance", fake_yf), \
+                mock.patch.object(ta, "fetch_naver", fake_yf), \
+                mock.patch.object(np_, "fetch_krx_closes", side_effect=lambda code, end, *a, **k: krx.get(code, {})):
+            return ta.build_for_brief(date(2026, 12, 15), now=self.NOW)
+
+    def test_label_flag_is_set_only_when_a_bar_was_changed(self):
+        bars = _stock_bars()
+        krx = {bars[-2].day: bars[-2].close, bars[-1].day: 171700.0}
+        report = self.report({"005930": krx})
+        samsung = next(t for t in report["tickers"] if t["id"] == "005930")
+        self.assertEqual((samsung["source"], samsung["adjusted"], samsung["krxClose"]), ("pykrx", True, True))
+        self.assertEqual(samsung["closeText"], "171,700원")
+
+    def test_no_flag_when_values_already_equal_or_not_applicable(self):
+        bars = _stock_bars()
+        same = {bars[-2].day: bars[-2].close, bars[-1].day: bars[-1].close}
+        samsung = next(t for t in self.report({"005930": same})["tickers"] if t["id"] == "005930")
+        self.assertFalse(samsung["krxClose"])
+        missing = next(t for t in self.report({})["tickers"] if t["id"] == "005930")
+        self.assertFalse(missing["krxClose"])
+        for ticker in self.report({})["tickers"]:
+            if ticker["id"] != "005930":
+                self.assertFalse(ticker.get("krxClose", False), ticker["id"])
+
+    def test_public_row_defaults_to_false(self):
+        row = ta.analyze_bars(ta.TICKER_BY_ID["NVDA"], trading_bars(date(2026, 12, 12), 300, market="US"))
+        self.assertFalse(ta.to_public(row, "yfinance", False)["krxClose"])
+
+
+class PriceBasisWordingTests(unittest.TestCase):
+    def basis(self, applied: dict, krx: bool, partial: bool, naver: bool = True) -> str:
+        saved = dict(generate.PRICE_SOURCE)
+        try:
+            generate.PRICE_SOURCE.update({"naver": naver, "krx": krx, "krxPartial": partial, "krxApplied": applied, "fxNaver": False})
+            return generate.kr_price_basis_text()
+        finally:
+            generate.PRICE_SOURCE.clear()
+            generate.PRICE_SOURCE.update(saved)
+
+    def test_all_applied_uses_full_wording(self):
+        self.assertEqual(self.basis({"005930": True, "000660": True}, True, False), generate.KRX_BASIS_ALL)
+
+    def test_none_applied_uses_old_wording(self):
+        self.assertEqual(self.basis({"005930": False, "000660": False}, False, False), generate.KRX_BASIS_NONE)
+
+    def test_partial_names_each_ticker_with_correct_particle(self):
+        text = self.basis({"005930": True, "000660": False}, False, True)
+        self.assertIn("삼성전자는 KRX 정규장 종가", text)
+        self.assertIn("SK하이닉스는 네이버 금융 일봉 종가", text)
+        text = self.basis({"005930": False, "000660": True}, False, True)
+        self.assertIn("SK하이닉스는 KRX 정규장 종가", text)
+        self.assertIn("삼성전자는 네이버 금융 일봉 종가", text)
+        self.assertIn("KRX 정규장", text)  # verify_close 가 이 문구로 KRX 기준 브리프를 알아본다
+
+    def test_topic_particle(self):
+        self.assertEqual(generate._topic("삼성전자"), "는")
+        self.assertEqual(generate._topic("SK하이닉스"), "는")
+        self.assertEqual(generate._topic("코스피"), "는")
+        self.assertEqual(generate._topic("코스닥"), "은")
 
 
 if __name__ == "__main__":

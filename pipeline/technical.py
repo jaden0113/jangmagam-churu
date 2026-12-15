@@ -783,7 +783,7 @@ def _volume_block(volumes: list[float | None]) -> dict | None:
     return {"today": today, "avg20": avg, "ratio": ratio, "ratioText": f"{ratio:.2f}배", "state": state}
 
 
-def to_public(row: dict, source: str | None, adjusted: bool | None) -> dict:
+def to_public(row: dict, source: str | None, adjusted: bool | None, krx_close: bool = False) -> dict:
     if not row.get("ok"):
         return {
             "id": row["id"],
@@ -798,6 +798,8 @@ def to_public(row: dict, source: str | None, adjusted: bool | None) -> dict:
     public = {key: value for key, value in row.items() if key != "signals"}
     public["source"] = source
     public["adjusted"] = adjusted
+    # 최근 봉의 종가를 KRX 정규장 종가로 실제로 바꿨으면 True. 화면 출처 라벨에 "최근 종가 KRX" 를 붙인다.
+    public["krxClose"] = bool(krx_close)
     public["message"] = None
     return public
 
@@ -831,7 +833,7 @@ def build_for_brief(target: date, *, now: datetime | None = None, fetch=None) ->
     now = now or datetime.now(KST)
     loader = fetch or fetch_bars
     analyzed: list[dict] = []
-    chosen: list[tuple[str | None, bool | None]] = []
+    chosen: list[tuple[str | None, bool | None, bool]] = []
     for spec in TICKERS:
         try:
             loaded = loader(spec, target, now)
@@ -840,25 +842,26 @@ def build_for_brief(target: date, *, now: datetime | None = None, fetch=None) ->
             loaded = None
         if not loaded:
             analyzed.append(missing_ticker(spec))
-            chosen.append((None, None))
+            chosen.append((None, None, False))
             log(f"{spec['name']}: {MISSING}")
             continue
-        bars, source, adjusted = loaded
+        bars, source, adjusted = loaded[0], loaded[1], loaded[2]
+        krx_close = bool(loaded[3]) if len(loaded) > 3 else False
         try:
             row = analyze_bars(spec, bars)
         except Exception as exc:  # noqa: BLE001
             log(f"{spec['name']} 계산 실패: {exc}")
             analyzed.append(missing_ticker(spec))
-            chosen.append((None, None))
+            chosen.append((None, None, False))
             continue
         analyzed.append(row)
-        chosen.append((source, adjusted))
+        chosen.append((source, adjusted, krx_close))
         log(f"{spec['name']}: {source} {row['bars']}봉 {row['asOf']} adjusted={adjusted}")
     return {
         "asOf": target.isoformat(),
         "disclaimer": DISCLAIMER,
         "strongest": pick_strongest(analyzed),
-        "tickers": [to_public(row, source, adjusted) for row, (source, adjusted) in zip(analyzed, chosen)],
+        "tickers": [to_public(row, source, adjusted, krx) for row, (source, adjusted, krx) in zip(analyzed, chosen)],
     }
 
 
@@ -1096,23 +1099,23 @@ def fetch_bars(spec: dict, target: date, now: datetime) -> tuple[list[Bar], str,
     source, bars, adjusted = picked
     if bars[-1].day < expected:
         log(f"{spec['name']} 마지막 봉 {bars[-1].day} 가 기대한 {expected} 보다 앞섭니다({source})")
-    bars = apply_krx_closes(spec, bars, target)
-    return bars, source, adjusted
+    bars, krx_changed = apply_krx_closes(spec, bars, target)
+    return bars, source, adjusted, krx_changed > 0
 
 
-def apply_krx_closes(spec: dict, bars: list[Bar], target: date, closes: dict[date, float] | None = None) -> list[Bar]:
+def apply_krx_closes(spec: dict, bars: list[Bar], target: date, closes: dict[date, float] | None = None) -> tuple[list[Bar], int]:
     """한국 종목(지수 제외)의 일봉 종가를 브리프 본문과 같은 KRX 정규장 종가(15:30 분봉)로 맞춘다.
     일봉(통합 시세) 종가는 15:30 이후 시간외·NXT 체결이 섞여 시각마다 바뀌어, 같은 날 홈 타일과 달라졌다(v18 라이브 QA).
     기준일과 직전 봉이 모두 분봉 보관 범위에 있을 때만 바꾸고, 못 받으면 그대로 둔다. 바뀐 봉은 고가·저가 범위를 넘으면 넓힌다."""
     if spec["market"] != "KR" or spec.get("index") or not spec.get("naver"):
-        return bars
+        return bars, 0
     try:
         found = closes if closes is not None else naver_prices.fetch_krx_closes(spec["naver"], target)
     except Exception as exc:  # noqa: BLE001 - 분봉을 못 받으면 받은 일봉을 그대로 쓴다
         log(f"{spec['name']} KRX 정규장 종가(분봉)를 받지 못해 일봉 종가를 씁니다: {type(exc).__name__}: {exc}")
-        return bars
+        return bars, 0
     if not naver_prices.krx_applicable([(bar.day, bar.close) for bar in bars], found, target):
-        return bars
+        return bars, 0
     out: list[Bar] = []
     changed = 0
     for bar in bars:
@@ -1124,4 +1127,4 @@ def apply_krx_closes(spec: dict, bars: list[Bar], target: date, closes: dict[dat
             out.append(bar)
     if changed:
         log(f"{spec['name']} 최근 {changed}개 봉의 종가를 KRX 정규장 종가로 맞춤")
-    return out
+    return out, changed
