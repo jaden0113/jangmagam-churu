@@ -1,17 +1,9 @@
 import type { CSSProperties } from "react";
 import type { UsSectorCount, UsSectorEtfRow, UsSectorsData, UsStockRow } from "@/lib/us-sectors/types";
-import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, kstStamp, legendText, sectorColor, splitColumns } from "@/lib/us-sectors/format";
+import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, intradayNote, kstStamp, legendText, sectorColor, splitColumns } from "@/lib/us-sectors/format";
 import { tone } from "@/lib/format";
 
 const MISSING = "데이터 없음";
-/** 일봉 종가가 비어(야후 지연) 장 마감 직전 가격으로 채운 종목이 있는 세션에 붙는 안내. 360px 에서도 한 줄. */
-export const INTRADAY_NOTE = "일부 종가는 장 마감 직전 가격";
-
-function hasIntradayClose(data: UsSectorsData) {
-  if ((data.universe?.intradayClose ?? 0) > 0) return true;
-  return [...(data.valueTop?.items ?? []), ...(data.gainers?.items ?? []), ...(data.sectorEtfs?.items ?? [])].some((row) => row.closeSource === "intraday");
-}
-
 function chipStyle(sector: string): CSSProperties {
   const c = sectorColor(sector);
   return {
@@ -168,7 +160,7 @@ export function UsSectorsView({ data }: { data: UsSectorsData | null }) {
   const [left, right] = splitColumns(valueItems);
   const status = data.kind === "intraday" ? "장중" : data.status || "미국장 마감";
   const fx = data.fx;
-  const intradayClose = hasIntradayClose(data);
+  const intradayNoteText = intradayNote(data);
 
   return (
     <>
@@ -177,9 +169,9 @@ export function UsSectorsView({ data }: { data: UsSectorsData | null }) {
         <span className="tabular-nums text-muted-foreground">{kstStamp(data.asOf)} 기준(KST)</span>
         {data.earlyClose ? <span className="text-muted-foreground">· 조기 폐장({data.earlyClose})</span> : null}
       </div>
-      {intradayClose ? (
+      {intradayNoteText ? (
         <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground" data-testid="intraday-note">
-          * {INTRADAY_NOTE}
+          * {intradayNoteText}
         </p>
       ) : null}
 

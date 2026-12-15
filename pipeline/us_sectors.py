@@ -185,15 +185,27 @@ def download_intraday(symbols: list[str], session: date, interval: str):
     return frame
 
 
-def intraday_closes_from_frame(frame, symbols: list[str], session: date) -> dict[str, float]:
-    """{티커: 그 세션 정규장 마지막 장중 봉의 종가}. 정규장(09:30 이상, 폐장 시각 미만, 뉴욕 시각) 봉만 본다.
-    5분 봉이면 15:55 봉(조기 폐장이면 12:55), 1시간 봉이면 15:30 봉(조기 폐장이면 12:30)이 마지막이다."""
+def session_close_time(session: date) -> time:
+    return US_EARLY_CLOSE if market_calendar.us_early_close(session) else US_CLOSE
+
+
+def fresh_from(session: date, interval: str) -> time:
+    """장중 마지막 봉이 '마감 직전'이라고 볼 수 있는 가장 이른 봉 시작 시각(뉴욕).
+    5분 봉: 마감 10분 전(보통 15:50, 조기 폐장 12:50) 이후에 시작한 봉. 1시간 봉: 마지막 1시간 봉(보통 15:30, 조기 폐장 12:30).
+    이보다 앞선 봉에서 끝났으면 그 뒤로 거래가 끊긴(오래 멈춘) 종목이라 그 가격을 종가로 쓰지 않는다."""
+    close = session_close_time(session)
+    back = timedelta(hours=1) if interval == "1h" else timedelta(minutes=10)
+    return (datetime.combine(session, close) - back).time()
+
+
+def intraday_last_bars_from_frame(frame, symbols: list[str], session: date) -> dict[str, tuple[float, time]]:
+    """{티커: (그 세션 정규장 마지막 장중 봉의 종가, 그 봉의 시작 시각(뉴욕))}. 정규장(09:30 이상, 폐장 시각 미만) 봉만 본다."""
     import pandas as pd
 
-    out: dict[str, float] = {}
+    out: dict[str, tuple[float, time]] = {}
     if frame is None or getattr(frame, "empty", True):
         return out
-    close_at = US_EARLY_CLOSE if market_calendar.us_early_close(session) else US_CLOSE
+    close_at = session_close_time(session)
     multi = isinstance(frame.columns, pd.MultiIndex)
     for symbol in symbols:
         try:
@@ -208,37 +220,59 @@ def intraday_closes_from_frame(frame, symbols: list[str], session: date) -> dict
         keep = [i for i, ts in enumerate(local) if ts.date() == session and REGULAR_OPEN <= ts.time() < close_at]
         if not keep:
             continue
-        value = float(series.iloc[keep[-1]])
+        i = keep[-1]
+        value = float(series.iloc[i])
         if value > 0:
-            out[symbol] = value
+            out[symbol] = (value, local[i].time())
+    return out
+
+
+def intraday_closes_from_frame(frame, symbols: list[str], session: date, interval: str = "5m", stale: set[str] | None = None) -> dict[str, float]:
+    """{티커: 그 세션 정규장 마지막 장중 봉의 종가}. 5분 봉이면 15:55 봉(조기 폐장 12:55), 1시간 봉이면 15:30 봉(조기 폐장 12:30)이 보통 마지막이다.
+    마지막 봉이 fresh_from 보다 앞서 시작하면(오래된 봉) 빼고, stale 집합이 있으면 거기에 넣는다."""
+    out: dict[str, float] = {}
+    limit = fresh_from(session, interval)
+    for symbol, (value, start) in intraday_last_bars_from_frame(frame, symbols, session).items():
+        if start < limit:
+            if stale is not None:
+                stale.add(symbol)
+            continue
+        out[symbol] = value
     return out
 
 
 def fill_intraday_closes(bars: Bars, symbols: list[str], session: date, downloader=None) -> dict[str, int]:
     """일봉 종가가 비어 있는(거래량은 있는) 세션 봉을 장중 봉 종가로 채운다. 5분 → (못 채운 것만) 1시간 순서.
-    채운 티커는 bars.intraday 에 넣는다. 장중 봉도 없으면 그대로 두어(종가 None) 순위에서 빠진다. 단계별 개수를 돌려준다."""
+    채운 티커는 bars.intraday 에 넣는다. 장중 봉도 없거나 마지막 장중 봉이 오래된(마감 직전이 아닌) 종목은 그대로 두어(종가 None)
+    순위에서 빠진다. 오래된 봉은 1시간 봉으로도 다시 채우지 않는다. 단계별 개수를 돌려준다."""
     downloader = downloader or download_intraday
-    counts = {"empty": 0, "5m": 0, "1h": 0, "dropped": 0}
+    counts = {"empty": 0, "5m": 0, "1h": 0, "dropped": 0, "stale": 0}
     pending = [s for s in symbols if session_bar_without_close(bars.get(s, []), session)]
     counts["empty"] = len(pending)
+    stale_all: list[str] = []
     for interval in INTRADAY_INTERVALS:
         if not pending:
             break
+        stale: set[str] = set()
         try:
-            found = intraday_closes_from_frame(downloader(pending, session, interval), pending, session)
+            found = intraday_closes_from_frame(downloader(pending, session, interval), pending, session, interval, stale)
         except Exception as exc:  # noqa: BLE001 - 장중 봉을 못 받아도 일봉 결과는 살린다
             log(f"장중 {interval} 봉을 받지 못했습니다: {exc}")
             found = {}
+        stale_all.extend(sorted(stale))
         for symbol, close in found.items():
             rows = bars[symbol]
             idx = next(i for i, bar in enumerate(rows) if bar[0] == session)
             rows[idx] = (session, close, rows[idx][2])
             bars.intraday.add(symbol)
         counts[interval] = len(found)
-        pending = [s for s in pending if s not in found]
-    counts["dropped"] = len(pending)
+        pending = [s for s in pending if s not in found and s not in stale]
+    counts["stale"] = len(stale_all)
+    counts["dropped"] = len(pending) + len(stale_all)
     if counts["empty"]:
-        log(f"{session} 일봉 종가가 빈 {counts['empty']}종목 중 장중 종가로 채움 {len(bars.intraday)}(5분 {counts['5m']}, 1시간 {counts['1h']}), 장중 봉도 없어 뺌 {counts['dropped']}.")
+        log(f"{session} 일봉 종가가 빈 {counts['empty']}종목 중 장중 종가로 채움 {len(bars.intraday)}(5분 {counts['5m']}, 1시간 {counts['1h']}), 뺌 {counts['dropped']}(장중 봉 없음 {len(pending)}, 마지막 장중 봉이 오래됨 {counts['stale']}).")
+    if stale_all:
+        log(f"마지막 장중 봉이 오래되어(마감 직전 봉 없음) 뺀 종목 {len(stale_all)}: {', '.join(stale_all[:10])}{' …' if len(stale_all) > 10 else ''}")
     return counts
 
 

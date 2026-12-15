@@ -895,3 +895,26 @@ console.log("v19 rev2 cron/lock ok");
   assert.ok(pipe.includes("appendSchedulerLog(path.join(dataRoot(), \"logs\"), line)"));
 }
 console.log("v19.1 us close fallback / retries / session route ok");
+
+// v19.1 QA 수정: 장중 종가 안내 문구(일부 / 전부), URL 이 들어간 환경 변수 값 가리기
+{
+  const { intradayNote, INTRADAY_NOTE, INTRADAY_NOTE_ALL } = await import("../src/lib/us-sectors/format.ts");
+  const { redactSecrets } = await import("../src/lib/scheduler-log.ts");
+  const base = { valueTop: { items: [] }, gainers: { items: [] }, sectorEtfs: { items: [] } } as never as { valueTop: { items: never[] }; gainers: { items: never[] }; sectorEtfs: { items: never[] } };
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 609, missing: 0, missingSample: [], intradayClose: 0 } } as never), null, "장중 종가가 없으면 안내 없음");
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 609, missing: 0, missingSample: [] } } as never), null, "옛 파일(개수 없음)");
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 609, missing: 0, missingSample: [], intradayClose: 1 } } as never), INTRADAY_NOTE);
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 600, missing: 9, missingSample: [], intradayClose: 599 } } as never), INTRADAY_NOTE, "일부만");
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 609, missing: 0, missingSample: [], intradayClose: 609 } } as never), INTRADAY_NOTE_ALL, "전부");
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 580, missing: 29, missingSample: [], intradayClose: 580 } } as never), INTRADAY_NOTE_ALL, "받은 종목 전부가 장중 종가");
+  assert.equal(INTRADAY_NOTE, "일부 종가는 장 마감 직전 가격");
+  assert.equal(INTRADAY_NOTE_ALL, "종가는 장 마감 직전 가격 기준");
+  // 옛 파일: 개수는 없고 행에 closeSource 만 있으면 일부로 본다
+  assert.equal(intradayNote({ ...base, universe: { total: 1, received: 1, missing: 0, missingSample: [] }, gainers: { items: [{ closeSource: "intraday" }] } } as never), INTRADAY_NOTE);
+
+  const env = { DATABASE_URL: "postgres://user:pw@db.internal:5432/app", REDIS_URL: "redis://cache:6379/0", SITE_URL: "https://example.test", MAGAM_ADMIN_PASSWORD: "admin-pass-xyz" };
+  const masked = redactSecrets("db=postgres://user:pw@db.internal:5432/app cache=redis://cache:6379/0 site=https://example.test pw=admin-pass-xyz", env);
+  assert.ok(!masked.includes("db.internal") && !masked.includes("cache:6379") && !masked.includes("admin-pass-xyz"), masked);
+  assert.ok(masked.includes("[REDACTED]"));
+}
+console.log("v19.1 qa intraday note / url redaction ok");
