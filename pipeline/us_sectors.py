@@ -9,6 +9,9 @@
 섹터·한글 이름은 us_sector_map.json 으로 정한다. 섹터 매핑이 없으면 "기타", 한글 이름이 없으면 영문 이름을 그대로 쓴다.
 원/달러는 v17 홈과 같은 값(가장 최근 브리핑 data.json 의 KRW, 하나은행 고시)을 쓰고, 없으면 하나은행 현재 고시를 받는다.
 
+야후가 마감 직후 일봉의 Close 를 비워 두는 날이 있다(거래량은 있고 종가만 NaN). 그때는 그 세션 정규장 마지막 장중 봉(5분, 없으면 1시간)의
+종가로 채우고 그 종목에 closeSource="intraday" 를 남긴다. 등락률의 직전 종가는 항상 일봉의 진짜 종가를 쓴다. 장중 봉도 없으면 그 종목은 뺀다.
+
 종료 코드: 0 저장, 2 미국 휴장일(쓰지 않음), 1 실패(받은 종목이 너무 적으면 쓰지 않음).
 장중 스냅샷은 이번 범위가 아니지만 같은 형식(kind="intraday")으로 넣을 수 있게 kind 를 남긴다.
 """
@@ -49,6 +52,9 @@ FALLBACK_SECTOR = "기타"
 FETCH_THREADS = 8
 FETCH_RETRIES = 2
 FETCH_RETRY_SLEEP_SEC = 8
+# 일봉 Close 가 비어 있을 때 종가를 채울 장중 봉(먼저 5분, 없는 종목만 1시간)
+INTRADAY_INTERVALS = ("5m", "1h")
+REGULAR_OPEN = time(9, 30)
 
 
 def log(message: str) -> None:
@@ -115,8 +121,20 @@ def download(symbols: list[str], session: date):
     return frame
 
 
-def bars_from_frame(frame, symbols: list[str]) -> dict[str, list[tuple[date, float, float]]]:
-    """{티커: [(날짜, 종가, 거래량)]}. 종가는 배당 미조정(야후 화면의 종가·등락률과 같은 기준)."""
+Bar = tuple  # (날짜, 종가 또는 None, 거래량)
+
+
+class Bars(dict):
+    """{티커: [(날짜, 종가, 거래량)]}. intraday = 일봉 종가가 비어 장중 봉으로 채운 티커."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.intraday: set[str] = set()
+
+
+def bars_from_frame(frame, symbols: list[str]) -> dict[str, list[tuple]]:
+    """{티커: [(날짜, 종가, 거래량)]}. 종가는 배당 미조정(야후 화면의 종가·등락률과 같은 기준).
+    종가가 비었어도 거래량이 있는 봉은 종가 None 으로 남긴다(장중 봉으로 채우기 위해). 거래량도 없으면 버린다."""
     import pandas as pd
 
     out: dict[str, list[tuple[date, float, float]]] = {}
@@ -132,38 +150,130 @@ def bars_from_frame(frame, symbols: list[str]) -> dict[str, list[tuple[date, flo
         bars = []
         for idx, close in closes.items():
             vol = volumes.get(idx)
+            volume = 0.0 if vol is None or pd.isna(vol) else float(vol)
             if close is None or pd.isna(close) or float(close) <= 0:
+                if volume > 0:
+                    bars.append((pd.Timestamp(idx).date(), None, volume))
                 continue
-            bars.append((pd.Timestamp(idx).date(), float(close), 0.0 if vol is None or pd.isna(vol) else float(vol)))
+            bars.append((pd.Timestamp(idx).date(), float(close), volume))
         if bars:
             out[symbol] = sorted(bars)
     return out
 
 
-def fetch_all(symbols: list[str], session: date, sleep=None) -> dict[str, list[tuple[date, float, float]]]:
-    """전체를 한 번 받고, 그 세션 봉이 빠진 티커만 FETCH_RETRIES 번 더 받는다."""
+def download_intraday(symbols: list[str], session: date, interval: str):
+    """그 세션 전후 이틀의 장중 봉(5분 또는 1시간). 정규장만(prepost=False)."""
+    import yfinance as yf
+
+    sink = io.StringIO()
+    with contextlib.redirect_stderr(sink), contextlib.redirect_stdout(sink):
+        frame = yf.download(
+            symbols,
+            start=(session - timedelta(days=1)).isoformat(),
+            end=(session + timedelta(days=2)).isoformat(),
+            interval=interval,
+            auto_adjust=False,
+            actions=False,
+            progress=False,
+            prepost=False,
+            threads=FETCH_THREADS,
+            group_by="ticker",
+        )
+    noise = sink.getvalue().strip()
+    if noise:
+        log(f"장중 {interval}: " + noise.replace("\n", " / ")[:400])
+    return frame
+
+
+def intraday_closes_from_frame(frame, symbols: list[str], session: date) -> dict[str, float]:
+    """{티커: 그 세션 정규장 마지막 장중 봉의 종가}. 정규장(09:30 이상, 폐장 시각 미만, 뉴욕 시각) 봉만 본다.
+    5분 봉이면 15:55 봉(조기 폐장이면 12:55), 1시간 봉이면 15:30 봉(조기 폐장이면 12:30)이 마지막이다."""
+    import pandas as pd
+
+    out: dict[str, float] = {}
+    if frame is None or getattr(frame, "empty", True):
+        return out
+    close_at = US_EARLY_CLOSE if market_calendar.us_early_close(session) else US_CLOSE
+    multi = isinstance(frame.columns, pd.MultiIndex)
+    for symbol in symbols:
+        try:
+            closes = (frame[symbol] if multi else frame)["Close"]
+        except Exception:  # noqa: BLE001
+            continue
+        series = closes.dropna().sort_index()
+        if series.empty:
+            continue
+        index = series.index
+        local = index.tz_localize(NY) if index.tz is None else index.tz_convert(NY)
+        keep = [i for i, ts in enumerate(local) if ts.date() == session and REGULAR_OPEN <= ts.time() < close_at]
+        if not keep:
+            continue
+        value = float(series.iloc[keep[-1]])
+        if value > 0:
+            out[symbol] = value
+    return out
+
+
+def fill_intraday_closes(bars: Bars, symbols: list[str], session: date, downloader=None) -> dict[str, int]:
+    """일봉 종가가 비어 있는(거래량은 있는) 세션 봉을 장중 봉 종가로 채운다. 5분 → (못 채운 것만) 1시간 순서.
+    채운 티커는 bars.intraday 에 넣는다. 장중 봉도 없으면 그대로 두어(종가 None) 순위에서 빠진다. 단계별 개수를 돌려준다."""
+    downloader = downloader or download_intraday
+    counts = {"empty": 0, "5m": 0, "1h": 0, "dropped": 0}
+    pending = [s for s in symbols if session_bar_without_close(bars.get(s, []), session)]
+    counts["empty"] = len(pending)
+    for interval in INTRADAY_INTERVALS:
+        if not pending:
+            break
+        try:
+            found = intraday_closes_from_frame(downloader(pending, session, interval), pending, session)
+        except Exception as exc:  # noqa: BLE001 - 장중 봉을 못 받아도 일봉 결과는 살린다
+            log(f"장중 {interval} 봉을 받지 못했습니다: {exc}")
+            found = {}
+        for symbol, close in found.items():
+            rows = bars[symbol]
+            idx = next(i for i, bar in enumerate(rows) if bar[0] == session)
+            rows[idx] = (session, close, rows[idx][2])
+            bars.intraday.add(symbol)
+        counts[interval] = len(found)
+        pending = [s for s in pending if s not in found]
+    counts["dropped"] = len(pending)
+    if counts["empty"]:
+        log(f"{session} 일봉 종가가 빈 {counts['empty']}종목 중 장중 종가로 채움 {len(bars.intraday)}(5분 {counts['5m']}, 1시간 {counts['1h']}), 장중 봉도 없어 뺌 {counts['dropped']}.")
+    return counts
+
+
+def session_bar_without_close(rows: list[tuple], session: date) -> bool:
+    """그 세션 봉이 있고 거래량은 있는데 종가가 비어 있는가."""
+    return any(bar[0] == session and bar[1] is None and bar[2] > 0 for bar in rows)
+
+
+def fetch_all(symbols: list[str], session: date, sleep=None, intraday=None) -> Bars:
+    """전체를 한 번 받고, 그 세션 봉이 아예 빠진 티커만 FETCH_RETRIES 번 더 받는다.
+    봉은 있는데 종가만 빈 티커는 다시 받아도 같으므로(야후가 아직 안 채움) 장중 봉으로 채운다(fill_intraday_closes)."""
     import time as _time
 
     sleep = sleep or _time.sleep
-    bars = bars_from_frame(download(symbols, session), symbols)
+    bars = Bars(bars_from_frame(download(symbols, session), symbols))
     for attempt in range(FETCH_RETRIES):
-        todo = [s for s in symbols if quote_for(bars.get(s, []), session) is None]
+        todo = [s for s in symbols if not any(bar[0] == session for bar in bars.get(s, []))]
         if not todo:
             break
         log(f"{len(todo)}종목을 다시 받습니다({attempt + 1}/{FETCH_RETRIES}).")
         sleep(FETCH_RETRY_SLEEP_SEC * (attempt + 1))
         bars.update(bars_from_frame(download(todo, session), todo))
+    fill_intraday_closes(bars, symbols, session, intraday)
     return bars
 
 
-def quote_for(bars: list[tuple[date, float, float]], session: date) -> dict | None:
-    """그 세션의 종가·직전 종가·등락률·거래량·거래대금. 그날 봉이 없으면 None(받지 못한 것으로 본다)."""
+def quote_for(bars: list[tuple], session: date) -> dict | None:
+    """그 세션의 종가·직전 종가·등락률·거래량·거래대금. 그날 봉이 없거나 종가가 비어 있으면 None(받지 못한 것으로 본다).
+    직전 종가는 일봉의 진짜 종가여야 한다(비어 있으면 None)."""
     idx = next((i for i, bar in enumerate(bars) if bar[0] == session), None)
     if idx is None or idx == 0:
         return None
     _, close, volume = bars[idx]
     prev = bars[idx - 1][1]
-    if prev <= 0 or volume <= 0:
+    if close is None or prev is None or prev <= 0 or close <= 0 or volume <= 0:
         return None
     return {
         "close": round(close, 4),
@@ -233,6 +343,7 @@ def build_payload(universe: dict, mapping: dict, bars: dict, session: date, fx: 
     entries = universe["tickers"]
     rows: list[dict] = []
     missing: list[str] = []
+    intraday = getattr(bars, "intraday", set())
     for entry in entries:
         symbol = entry["symbol"]
         q = quote_for(bars.get(symbol, []), session)
@@ -240,7 +351,10 @@ def build_payload(universe: dict, mapping: dict, bars: dict, session: date, fx: 
             missing.append(symbol)
             continue
         groups = entry.get("groups", [])
-        rows.append({**classify(entry, mapping), **q, "isEtf": "etf" in groups or "leveraged" in groups})
+        row = {**classify(entry, mapping), **q, "isEtf": "etf" in groups or "leveraged" in groups}
+        if symbol in intraday:
+            row["closeSource"] = "intraday"
+        rows.append(row)
     rate = fx["rate"] if fx else None
 
     def with_krw(item: dict) -> dict:
@@ -254,7 +368,10 @@ def build_payload(universe: dict, mapping: dict, bars: dict, session: date, fx: 
         if not row:
             etf_missing.append(etf["symbol"])
             continue
-        sector_rows.append({"symbol": etf["symbol"], "name": etf["ko"], "close": row["close"], "prevClose": row["prevClose"], "changePct": row["changePct"]})
+        sector_row = {"symbol": etf["symbol"], "name": etf["ko"], "close": row["close"], "prevClose": row["prevClose"], "changePct": row["changePct"]}
+        if row.get("closeSource"):
+            sector_row["closeSource"] = row["closeSource"]
+        sector_rows.append(sector_row)
     sector_rows.sort(key=lambda r: (-r["changePct"], r["symbol"]))
 
     value_top = [with_krw(r) for r in top_by_value(rows)]
@@ -269,7 +386,7 @@ def build_payload(universe: dict, mapping: dict, bars: dict, session: date, fx: 
         "earlyClose": market_calendar.us_early_close(session),
         "source": "yfinance",
         "fx": fx,
-        "universe": {"total": len(entries), "received": len(rows), "missing": len(missing), "missingSample": missing[:20]},
+        "universe": {"total": len(entries), "received": len(rows), "missing": len(missing), "missingSample": missing[:20], "intradayClose": sum(1 for r in rows if r.get("closeSource") == "intraday")},
         "valueTop": {"basis": "거래대금 기준", "items": ranked(value_top), "sectors": sector_breakdown(value_top)},
         "gainers": {"basis": "거래대금 $%dM 이상" % (MIN_GAINER_VALUE_USD // 1_000_000), "minValueUsd": MIN_GAINER_VALUE_USD, "items": ranked(gainers), "sectors": sector_breakdown(gainers)},
         "sectorEtfs": {"basis": "섹터 ETF 등락률", "items": ranked(sector_rows), "missing": etf_missing},
@@ -304,7 +421,7 @@ def run(out_dir: Path, session: date | None, now: datetime, briefs_dir: Path | N
     finally:
         if tmp.exists():
             tmp.unlink()
-    return 0, {"ok": True, "session": session.isoformat(), "received": received, "total": len(symbols), "file": str(target)}
+    return 0, {"ok": True, "session": session.isoformat(), "received": received, "total": len(symbols), "intradayClose": payload["universe"]["intradayClose"], "file": str(target)}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -5,6 +5,88 @@ import { usSessionForKstRun } from "./format.ts";
 export const US_JOB_START = "07:00";
 /** 서버 안 스케줄러가 다시 보는 시각(KST). 외부 크론도 이 시각에 부르면 같은 재시도가 된다. */
 export const US_JOB_RETRIES = ["07:30", "08:30"] as const;
+/**
+ * v19.1: 야후가 일봉 종가를 늦게 채우는 날을 위한 같은 날 늦은 재시도(KST). 파일이 이미 있으면 아무것도 하지 않는다.
+ * 화~토만 돈다(월요일 아침은 미국 일요일이라 건너뜀 — 월요일 낮·저녁에 불러도 전날 세션이 주말이라 건너뛴다).
+ */
+export const US_JOB_LATE_RETRIES = ["12:00", "16:30", "21:00"] as const;
+
+/** 서버 안 스케줄러가 등록하는 시각표(KST, 화~토). 이 표 하나로 cron 식과 사유 문구를 만든다. */
+export const US_RUN_SLOTS: readonly { time: string; reason: string }[] = [
+  { time: US_JOB_START, reason: "미국장 마감 갱신" },
+  ...US_JOB_RETRIES.map((time) => ({ time, reason: "미국장 마감 재시도" })),
+  ...US_JOB_LATE_RETRIES.map((time) => ({ time, reason: "미국장 늦은 재시도" })),
+];
+
+/** "HH:MM" → node-cron 식(화~토). */
+export function usCronExpr(hhmm: string) {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${m} ${h} * * 2-6`;
+}
+
+/** 서버를 켤 때 빠진 세션을 채우는 범위(미국 거래일 수). */
+export const US_STARTUP_BACKFILL_SESSIONS = 3;
+
+function shiftDays(ymd: string, n: number) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/**
+ * 지금(KST) 기준으로 '07:00 작업이 만들었어야 할' 가장 최근 미국 세션. 07:00 이후면 어제(뉴욕) 세션, 그 전이면 그제 세션이고,
+ * 그 날이 주말·휴장일이면 가장 가까운 앞선 거래일이다.
+ */
+export function latestUsSession(clock: KstClock, usHoliday: (ymd: string) => string | null) {
+  let day = shiftDays(clock.date, clock.hhmm >= US_JOB_START ? -1 : -2);
+  for (let i = 0; i < 15 && usHoliday(day); i++) day = shiftDays(day, -1);
+  return day;
+}
+
+/** 서버 시작 때 확인할 최근 미국 거래일 n개(오래된 순). */
+export function recentUsSessions(clock: KstClock, usHoliday: (ymd: string) => string | null, n: number = US_STARTUP_BACKFILL_SESSIONS) {
+  const out: string[] = [];
+  let day = latestUsSession(clock, usHoliday);
+  for (let guard = 0; guard < 40 && out.length < n; guard++) {
+    if (!usHoliday(day)) out.push(day);
+    day = shiftDays(day, -1);
+  }
+  return out.reverse();
+}
+
+/** 세션들을 오래된 것부터 하나씩(동시에 돌리지 않음) 처리한다. 하나가 던져도 다음으로 간다. */
+export async function backfillInOrder<T>(sessions: readonly string[], ensure: (session: string) => Promise<T>) {
+  const results: { session: string; outcome?: T; error?: string }[] = [];
+  for (const session of sessions) {
+    try {
+      results.push({ session, outcome: await ensure(session) });
+    } catch (error) {
+      results.push({ session, error: String(error).slice(0, 160) });
+    }
+  }
+  return results;
+}
+
+export type BackfillPlan =
+  | { ok: true; session: string }
+  | { ok: false; status: 400; reason: "invalid" | "too_old" | "future" | "holiday"; message: string };
+
+/** 휴장일 표가 2024년부터라 그 이전 날짜는 거래일 여부를 알 수 없어 받지 않는다. */
+export const US_BACKFILL_EARLIEST = "2024-01-01";
+
+/**
+ * /api/cron?job=us&session=YYYY-MM-DD 가 받아도 되는 세션인가.
+ * 400: 날짜 형식이 아님/없는 날짜, 2024년 이전, 주말·미국 휴장일, 아직 끝나지 않았거나 만들 시각 전인 미래 세션(latestUsSession 보다 뒤).
+ */
+export function planUsBackfill(session: string | null, now: Date, usHoliday: (ymd: string) => string | null): BackfillPlan {
+  const bad = (reason: "invalid" | "too_old" | "future" | "holiday", message: string): BackfillPlan => ({ ok: false, status: 400, reason, message });
+  if (!session || !/^\d{4}-\d{2}-\d{2}$/.test(session) || shiftDays(session, 0) !== session) return bad("invalid", "session 은 YYYY-MM-DD 형식의 실제 날짜여야 합니다.");
+  if (session < US_BACKFILL_EARLIEST) return bad("too_old", `session 은 ${US_BACKFILL_EARLIEST} 이후여야 합니다(휴장일 표 범위).`);
+  const closed = usHoliday(session);
+  if (closed) return bad("holiday", `${session} 은 미국 휴장일(${closed})이라 세션이 없습니다.`);
+  const latest = latestUsSession(kstClock(now), usHoliday);
+  if (session > latest) return bad("future", `${session} 세션은 아직 끝나지 않았거나 만들 시각(07:00 KST) 전입니다. 가장 최근 세션은 ${latest} 입니다.`);
+  return { ok: true, session };
+}
 
 export type KstClock = { date: string; hhmm: string; weekday: number };
 

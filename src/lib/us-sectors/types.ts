@@ -18,9 +18,11 @@ export type UsStockRow = {
   valueUsd: number;
   valueKrw: number | null;
   isEtf: boolean;
+  /** "intraday" = 일봉 종가가 비어 장 마감 직전(정규장 마지막 장중 봉) 가격으로 채운 종목. 없으면 일봉 종가. */
+  closeSource?: "intraday";
 };
 
-export type UsSectorEtfRow = { rank: number; symbol: string; name: string; close: number; prevClose: number; changePct: number };
+export type UsSectorEtfRow = { rank: number; symbol: string; name: string; close: number; prevClose: number; changePct: number; closeSource?: "intraday" };
 
 export type UsSectorsData = {
   version: number;
@@ -35,7 +37,7 @@ export type UsSectorsData = {
   earlyClose: string | null;
   source: string;
   fx: { rate: number; source: string; date: string; provisional: boolean } | null;
-  universe: { total: number; received: number; missing: number; missingSample: string[] };
+  universe: { total: number; received: number; missing: number; missingSample: string[]; /** 종가를 장 마감 직전 가격으로 채운 종목 수(v19.1~, 없으면 0) */ intradayClose?: number };
   valueTop: { basis: string; items: UsStockRow[]; sectors: UsSectorCount[] };
   gainers: { basis: string; minValueUsd: number; items: UsStockRow[]; sectors: UsSectorCount[] };
   sectorEtfs: { basis: string; items: UsSectorEtfRow[]; missing: string[] };

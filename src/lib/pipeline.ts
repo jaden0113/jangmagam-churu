@@ -1,9 +1,9 @@
 import type { FxCheck } from "./fx-check";
 import { spawn } from "node:child_process";
-import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { briefsRoot, dataRoot, pythonBin, repoRoot } from "./paths";
+import { appendSchedulerLog } from "./scheduler-log";
 
 export type PipelineResult = {
   code: number;
@@ -191,20 +191,9 @@ export async function runVerifyClose(date: string): Promise<VerifyCloseResult> {
   });
 }
 
+/** 스케줄러 로그: /data/logs/scheduler.log 와 표준 출력(Railway 로그)에 함께 남긴다. 비밀은 가려서 쓴다(scheduler-log.ts). */
 export async function logScheduler(line: string) {
-  const dir = path.join(dataRoot(), "logs");
-  await mkdir(dir, { recursive: true });
-  const stamp = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Asia/Seoul",
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(new Date());
-  await appendFile(path.join(dir, "scheduler.log"), `${stamp} ${line}\n`, "utf8");
+  await appendSchedulerLog(path.join(dataRoot(), "logs"), line);
 }
 
 /** 인사이트 스냅샷(/data/insights/insights.json)을 만든다. 실패해도 서버에는 영향이 없다. 최대 3분. */
@@ -272,7 +261,7 @@ export async function runUsSectors(session?: string): Promise<UsSectorsResult> {
     child.on("close", (code) => {
       clearTimeout(timer);
       const line = stdout.trim().split("\n").filter((row) => row.startsWith("{")).pop();
-      let payload: { ok?: boolean; reason?: string; message?: string; session?: string; received?: number; total?: number } = {};
+      let payload: { ok?: boolean; reason?: string; message?: string; session?: string; received?: number; total?: number; intradayClose?: number } = {};
       try {
         payload = line ? JSON.parse(line) : {};
       } catch {
@@ -285,7 +274,7 @@ export async function runUsSectors(session?: string): Promise<UsSectorsResult> {
         code: exit,
         reason: payload.reason,
         session: payload.session,
-        message: ok ? `미국장 ${payload.session} 저장 (${payload.received}/${payload.total}종목)` : payload.message || "미국장 자료 생성에 실패했습니다.",
+        message: ok ? `미국장 ${payload.session} 저장 (${payload.received}/${payload.total}종목${payload.intradayClose ? `, 일봉 종가가 비어 장 마감 직전 가격으로 채운 ${payload.intradayClose}종목` : ""})` : payload.message || "미국장 자료 생성에 실패했습니다.",
         stderr: stderr.trim().split("\n").slice(-6).join("\n"),
       });
     });
