@@ -51,6 +51,32 @@ def find_mismatches(quotes: list[dict], bars_by_code: dict[str, list[tuple[date,
     return out
 
 
+def find_inconsistencies(brief: dict, tolerance: float = 0.5) -> list[str]:
+    """한 브리프 안에서 같은 날 같은 종목의 종가가 화면마다 다른지 본다(홈 타일·헤드라인 = quotes, 기술적 분석 마지막 봉 = technical,
+    인사이트가 쓴 종가 = insights.krClose). 한 번 만들 때 일봉을 한 번만 읽어 나눠 쓰므로 정상이면 모두 같다.
+    다르면 'screens_differ:종목:화면' 문자열을 돌려주고, 호출한 쪽이 브리프를 통째로 다시 만든다(화면별로 따로 고치지 않는다).
+    technical·krClose 가 없는 옛 브리프는 비교하지 않는다. 지수는 소수 둘째 자리까지 쓰므로 허용 오차를 0.006 으로 줄인다."""
+    out: list[str] = []
+    quotes = {str(q.get("id")): q for q in brief.get("quotes", []) if q.get("close") is not None}
+    for ticker in (brief.get("technical") or {}).get("tickers", []):
+        quote = quotes.get(str(ticker.get("id")))
+        if not quote or not ticker.get("ok") or ticker.get("close") is None or ticker.get("market") != "KR":
+            continue
+        code = code_of(str(quote.get("ticker", "")))
+        if not code or ticker.get("asOf") != quote.get("date", brief.get("date")):
+            continue
+        tol = 0.006 if code in naver_prices.INDEX_CODES.values() else tolerance
+        if abs(float(ticker["close"]) - float(quote["close"])) > tol:
+            out.append(f"screens_differ:{quote['id']}:technical")
+    for code, item in ((brief.get("insights") or {}).get("krClose") or {}).items():
+        quote = quotes.get(str(code))
+        if not quote or item.get("date") != brief.get("date"):
+            continue
+        if abs(float(item["close"]) - float(quote["close"])) > tolerance:
+            out.append(f"screens_differ:{quote['id']}:insights")
+    return out
+
+
 def check_fx(quotes: list[dict], rows: list[tuple[date, float]], day: date, tolerance: float = 0.005) -> dict:
     """브리프의 원/달러(close·prevClose)를 네이버 하나은행 고시 일별 계열과 대조한다.
     고시는 영업일 단위로 마지막 고시회차까지 이어지고 목록의 마지막 행은 그 값을 따라 움직인다(자정 이후에도).
@@ -98,6 +124,7 @@ def main() -> int:
     quotes = brief.get("quotes", [])
     post = Path(args.out) / args.date / "post.md"
     stale = legacy_tags(brief.get("hashtags", []), post.read_text(encoding="utf-8") if post.exists() else "")
+    stale += find_inconsistencies(brief)
     bars_by_code: dict[str, list[tuple[date, float]]] = {}
     errors: list[str] = []
     for quote in quotes:

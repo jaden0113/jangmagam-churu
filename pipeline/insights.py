@@ -1633,6 +1633,12 @@ def brief_insights(target: date, quotes: dict[str, dict], releases: dict, raw: d
     snap = compute(raw, datetime.now(KST), {}, end=target)
     result = framework(snap, upcoming_events(target, releases), "brief")
     result["snapshotDate"] = target.isoformat()
+    # 인사이트가 쓴 한국 종목 기준일 종가(스냅샷의 같은 일봉 행). 재확인(verify_close)이 홈 타일·기술적 분석과 같은지 본다.
+    result["krClose"] = {
+        code: {"date": rows[-1]["date"].isoformat() if hasattr(rows[-1]["date"], "isoformat") else str(rows[-1]["date"]), "close": rows[-1]["close"]}
+        for code, rows in (raw.get("kr") or {}).items()
+        if rows
+    }
     result["errors"] = raw.get("errors", [])
     for note in result["errors"]:
         log(f"브리핑 자료 오류: {note}")

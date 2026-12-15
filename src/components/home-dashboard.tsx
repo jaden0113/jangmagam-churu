@@ -15,7 +15,7 @@ function signOf(quote: Quote) {
   return 0;
 }
 
-function MiniSpark({ values, direction }: { values: number[]; direction: number }) {
+function MiniSpark({ values, direction, className = "mt-1.5 h-8 w-full" }: { values: number[]; direction: number; className?: string }) {
   if (values.length === 0) return null;
   const w = 128;
   const h = 32;
@@ -27,7 +27,7 @@ function MiniSpark({ values, direction }: { values: number[]; direction: number 
   const color = direction > 0 ? "var(--up)" : direction < 0 ? "var(--down)" : "var(--muted-foreground)";
   const d = values.map((v, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="mt-2 h-8 w-full" role="img" aria-label={`최근 ${values.length}거래일`}>
+    <svg viewBox={`0 0 ${w} ${h}`} className={className} role="img" aria-label={`최근 ${values.length}거래일`}>
       {values.length === 1 ? <circle cx={x(0)} cy={y(values[0])} r="2" fill={color} /> : <path d={d} fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />}
     </svg>
   );
@@ -43,6 +43,10 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
   const model = homeModel(brief, fxProvisional);
   const byId = new Map(brief.data.quotes.map((quote) => [quote.id, quote]));
   const mark = (n: number) => (n > 0 ? "▲" : n < 0 ? "▼" : "―");
+  const tiles = HOME_TILES.flatMap((tile) => {
+    const quote = byId.get(tile.id);
+    return quote ? [{ tile, quote }] : [];
+  });
 
   return (
     <article className="mx-auto max-w-[42rem]">
@@ -83,11 +87,32 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
       </section>
 
       <div className="mt-3 grid grid-cols-2 gap-2">
-        {HOME_TILES.map((tile) => {
-          const quote = byId.get(tile.id);
-          if (!quote) return null;
+        {tiles.map(({ tile, quote }, index) => {
           const direction = signOf(quote);
           const spark = sparkCloses(brief.data.series[quote.id]);
+          // 타일이 홀수 개면 마지막 하나가 혼자 한 줄을 차지하며 빈 칸이 생긴다 → 두 칸을 가로로 쓰고 높이를 줄인다(360px 홈 높이 2,800 기준).
+          if (tiles.length % 2 === 1 && index === tiles.length - 1) {
+            return (
+              <a
+                key={tile.id}
+                href={`#${tile.section}`}
+                data-wide-tile
+                className="col-span-2 flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-3 py-2.5 active:bg-muted"
+              >
+                <div className="min-w-0">
+                  <p className="text-[0.8125rem] text-muted-foreground">{tile.label}</p>
+                  <p className="mt-0.5 whitespace-nowrap text-[1.05rem] font-semibold tabular-nums tracking-tight">{quote.closeText}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-3">
+                  <MiniSpark values={spark} direction={direction} className="h-8 w-24" />
+                  <p className={`w-[4.5rem] text-right text-sm font-semibold tabular-nums ${tone(direction)}`}>
+                    {mark(direction)}
+                    {quote.changePctText.replace(/^[+-]/, "")}
+                  </p>
+                </div>
+              </a>
+            );
+          }
           return (
             <a
               key={tile.id}

@@ -95,7 +95,7 @@ export async function ensureCloseFinal(reason: string) {
       }
       if (!needKx && !needFx) continue;
       const detail = [...first.mismatches.map((m) => `${m.id} ${m.briefClose}→${m.naverClose}(전일 ${m.briefPrevClose}→${m.naverPrevClose})`), ...(needFx && first.fx ? [fxDetail(first.fx)] : []), ...first.stale].join(", ");
-      await logScheduler(`${reason} ${date} 종가가 네이버와 다르거나 옛 해시태그가 남아 있습니다: ${detail}. 백업 후 다시 만듭니다.`);
+      await logScheduler(`${reason} ${date} 종가가 네이버와 다르거나, 화면끼리 종가가 어긋나거나(screens_differ), 옛 해시태그가 남아 있습니다: ${detail}. 백업 후 다시 만듭니다.`);
       const snap = await takeSnapshot();
       await logScheduler(`종가 재확인 전 백업 ${snap.message}`);
       const result = await runPipeline(date);
@@ -105,7 +105,11 @@ export async function ensureCloseFinal(reason: string) {
       const fxRemaining = needFx ? (second && second.fx?.state !== "mismatch" ? 0 : 1) : 0;
       if (!kxDone) await writeFile(marker, JSON.stringify({ checkedAt: new Date().toISOString(), ok: remaining === 0, regenerated: result.ok, before: first.mismatches, stale: first.stale, remaining }), "utf8");
       if (needFx) await writeFile(fxMarker, JSON.stringify({ checkedAt: new Date().toISOString(), ok: fxRemaining === 0, regenerated: result.ok, before: first.fx, remaining: fxRemaining }), "utf8");
-      if (result.ok && date === today) void ensureFuture("종가 재생성 뒤", true);
+      // 브리프는 통째로 다시 만들어졌으므로(한 번 읽은 새 일봉으로 홈 타일·헤드라인·기술적 분석·인사이트가 함께 바뀐다) 실시간 인사이트도 같은 확정값으로 새로 만든다.
+      if (result.ok && date === today) {
+        void ensureFuture("종가 재생성 뒤", true);
+        void ensureInsights("종가 재생성 뒤", true);
+      }
       if (remaining || fxRemaining) await logScheduler(`${date} 다시 만든 뒤에도 ${remaining + fxRemaining}건이 다릅니다. 더 시도하지 않습니다.`);
     }
     if (afterFinal && !krHoliday(today) && (await readBrief(today))) await refillInsights(today, reason);

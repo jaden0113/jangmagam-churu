@@ -16,7 +16,7 @@ import io
 import math
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
@@ -130,15 +130,34 @@ def source_order(spec: dict) -> list[str]:
     return ["yfinance"]
 
 
+def _last_day(bars: list) -> date | None:
+    return getattr(bars[-1], "day", None) if bars else None
+
+
 def select_bars(candidates: list[tuple[str, list, bool]]) -> tuple[str, list, bool] | None:
-    """우선순위대로 이미 정렬된 후보에서 고른다. 200일 이상이 있으면 그 첫 소스, 없으면 60일 이상인 첫 소스."""
-    for source, bars, adjusted in candidates:
-        if len(bars) >= FULL_BARS:
-            return source, bars, adjusted
-    for source, bars, adjusted in candidates:
-        if len(bars) >= MIN_BARS:
-            return source, bars, adjusted
+    """우선순위대로 이미 정렬된 후보에서 고른다. 200일 이상인 후보가 있으면 그 안에서, 없으면 60일 이상인 후보 안에서 고른다.
+    그 안에서는 마지막 봉이 가장 최근인 소스가 먼저이고, 같으면 우선순위가 앞선 소스다.
+    (v19.2: 야후가 코스피 12/14 봉의 종가를 비워 두면 마지막 봉이 12/11 로 끝나는데도 첫 소스라서 그대로 골랐다.)"""
+    for minimum in (FULL_BARS, MIN_BARS):
+        pool = [item for item in candidates if len(item[1]) >= minimum]
+        if not pool:
+            continue
+        days = [day for day in (_last_day(item[1]) for item in pool) if day is not None]
+        newest = max(days) if days else None
+        for item in pool:
+            if newest is None or _last_day(item[1]) == newest:
+                return item
     return None
+
+
+def expected_last_session(market: str, target: date, now: datetime) -> date:
+    """session_limit 이하에서 가장 최근 거래일. 소스의 마지막 봉이 이 날짜에 못 미치면 덜 갱신된 소스다."""
+    day = session_limit(market, target, now)
+    for _ in range(10):
+        if _trading_day(market, day):
+            return day
+        day -= timedelta(days=1)
+    return day
 
 
 @dataclass(frozen=True)
@@ -344,11 +363,20 @@ def close_side(close: float, ma: float | None, digits: int) -> str | None:
     return "같음"
 
 
-def trend_of(stack: str, side20: str | None) -> str:
+def trend_of(stack: str, side20: str | None, sides: dict[str, str] | None = None) -> str:
+    """추세. 정배열 + 종가가 20일선 위면 상승, 역배열 + 20일선 아래면 하락.
+    이평 배열이 섞여(혼조) 있어도 종가가 비교할 이평선 전부(2개 이상)보다 위면 상승, 전부 아래면 하락으로 본다.
+    (v19.2: 종가가 4개 이평선 모두 아래인데 '횡보'로 나오던 판정을 고쳤다.)"""
     if stack == "정배열" and side20 == "위":
         return "up"
     if stack == "역배열" and side20 == "아래":
         return "down"
+    found = list((sides or {}).values())
+    if len(found) >= 2:
+        if all(side == "위" for side in found):
+            return "up"
+        if all(side == "아래" for side in found):
+            return "down"
     return "sideways"
 
 
@@ -566,21 +594,36 @@ def collect_signals(row: dict, days: list[str]) -> list[dict]:
     return signals
 
 
+def basis_text(row: dict) -> str:
+    """'(12/11 종가 기준)' — 신호가 난 날과 헷갈리지 않게, 계산에 쓴 마지막 종가의 날짜를 따로 적는다."""
+    if not row.get("asOf"):
+        return ""
+    day = date.fromisoformat(row["asOf"])
+    prefix = "미국 " if row["market"] == "US" else ""
+    return f"({prefix}{day.month}/{day.day} 종가 기준)"
+
+
 def headline(row: dict, signal: dict) -> str:
     day = date.fromisoformat(signal["date"])
     when = f"{day.month}월 {day.day}일"
-    if row["market"] == "US":
+    kind = signal["kind"]
+    # 크로스는 며칠 전에 났을 수 있다. 난 날과 기준 종가일이 다르면 나눠 적는다("12월 7일 … 데드크로스(미국 12/11 종가 기준)").
+    # 같은 날이면 종가일과 헷갈릴 일이 없어 기존 문구를 쓴다.
+    split = kind in {"ma_cross", "macd_cross"} and signal["date"] != row.get("asOf")
+    basis = basis_text(row) if split else ""
+    if split:
+        who = f"{row['name']} {when}"
+    elif row["market"] == "US":
         who = f"{row['name']}(미국 {when} 종가)"
     else:
         who = f"{row['name']} {when}"
-    kind = signal["kind"]
     if kind == "ma_cross":
         word = "골든크로스" if signal["direction"] == "golden" else "데드크로스"
         way = "위로" if signal["direction"] == "golden" else "아래로"
-        return f"{who} {signal['pair']} {word}. 짧은 이평이 긴 이평을 {way} 지나갔습니다."
+        return f"{who} {signal['pair']} {word}{basis}. 짧은 이평이 긴 이평을 {way} 지나갔습니다."
     if kind == "macd_cross":
         way = "위로" if signal["direction"] == "golden" else "아래로"
-        return f"{who} MACD가 신호선을 {way} 돌파했습니다."
+        return f"{who} MACD가 신호선을 {way} 돌파했습니다{basis}."
     if kind == "rsi_extreme":
         zone = "과매수" if signal["rsi"] >= RSI_OVERBOUGHT else "과매도"
         bound = "70 이상" if zone == "과매수" else "30 이하"
@@ -643,7 +686,7 @@ def analyze_bars(spec: dict, bars: list[Bar]) -> dict:
     sides = {str(period): close_side(closes[-1], ma[period], digits) for period in MA_PERIODS}
     sides = {key: value for key, value in sides.items() if value is not None}
     stack = stack_of(ma)
-    trend = trend_of(stack, sides.get("20"))
+    trend = trend_of(stack, sides.get("20"), sides)
     alignment = alignment_of(direction_of(trend, rsi, hist[-1], bb["pctB"], closes[-1]))
     crosses: list[dict] = []
     for fast, slow in MA_CROSS_PAIRS:
@@ -988,46 +1031,72 @@ def fetch_yfinance(spec: dict, start: date, end: date) -> list[Bar]:
     return _silence(lambda: _with_timeout(load))
 
 
+def naver_bar(row: dict) -> Bar | None:
+    """네이버 일봉 행 하나를 Bar 로. 읽을 수 없는 행은 None."""
+    try:
+        day = datetime.strptime(str(row["localDate"]), "%Y%m%d").date()
+        close = float(row["closePrice"])
+        high = float(row["highPrice"])
+        low = float(row["lowPrice"])
+        open_ = float(row.get("openPrice") or close)
+        raw_volume = row.get("accumulatedTradingVolume")
+        volume = None if raw_volume in (None, "") else float(raw_volume)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return Bar(day, open_, high, low, close, volume)
+
+
 def fetch_naver(spec: dict, start: date, end: date) -> list[Bar]:
+    """네이버 일봉. 같은 실행의 다른 소비자(홈 타일·헤드라인·인사이트)와 같은 한 번의 읽기(naver_prices.daily_rows)를 나눠 쓴다."""
     code = spec.get("naver")
     if not code:
         raise RuntimeError("네이버 코드 없음")
-    url = (naver_prices.INDEX_CHART_URL if spec.get("index") else naver_prices.CHART_URL).format(code=code)
 
     def load():
-        import requests
-
-        response = requests.get(
-            url,
-            params={"startDateTime": start.strftime("%Y%m%d"), "endDateTime": end.strftime("%Y%m%d")},
-            headers=naver_prices.HEADERS,
-            timeout=20,
-        )
-        response.raise_for_status()
-        rows = response.json()
-        if not isinstance(rows, list):
-            raise RuntimeError("네이버 일봉 형식 오류")
-        bars: list[Bar] = []
-        for row in rows:
-            try:
-                day = datetime.strptime(str(row["localDate"]), "%Y%m%d").date()
-                close = float(row["closePrice"])
-                high = float(row["highPrice"])
-                low = float(row["lowPrice"])
-                open_ = float(row.get("openPrice") or close)
-                raw_volume = row.get("accumulatedTradingVolume")
-                volume = None if raw_volume in (None, "") else float(raw_volume)
-            except (KeyError, TypeError, ValueError):
-                continue
-            bars.append(Bar(day, open_, high, low, close, volume))
-        return bars
+        rows = naver_prices.rows_between(naver_prices.daily_rows(code, end, index=bool(spec.get("index")), timeout=20), start, end)
+        return [bar for bar in (naver_bar(row) for row in rows) if bar is not None]
 
     return _with_timeout(load, timeout=25)
+
+
+SNAPSHOT_MAX_GAP = 0.05  # 스냅샷 종가와 5% 넘게 다르면(분할·배당 조정 등) 덮어쓰지 않는다
+
+
+def apply_daily_snapshot(spec: dict, bars: list[Bar], target: date, rows: list[dict] | None = None) -> tuple[list[Bar], bool]:
+    """한국 종목·지수의 마지막 봉을 이번 실행의 네이버 일봉 스냅샷 값으로 맞춘다.
+    pykrx(네이버 fchart)·yfinance 는 같은 '오늘 봉'을 다른 시각에 따로 받아 홈 타일·헤드라인과 종가가 달라질 수 있다(172,900 ↔ 172,800).
+    브리프 생성이 한 번 받은 일봉(naver_prices.daily_rows) 행의 시가·고가·저가·종가를 그 날짜 봉에 쓴다. 거래량은 원래 봉에 있을 때만 바꾼다.
+    스냅샷에 그 날짜 행이 없거나 마지막 봉이 아니면, 또는 5% 넘게 다르면 그대로 둔다. (바뀐 봉이 있는 목록, 바꿨는지)"""
+    if spec["market"] != "KR" or not spec.get("naver") or not bars:
+        return bars, False
+    try:
+        found = rows if rows is not None else naver_prices.daily_rows(spec["naver"], target, index=bool(spec.get("index")))
+    except Exception as exc:  # noqa: BLE001 - 일봉을 못 받으면 받은 봉을 그대로 쓴다
+        log(f"{spec['name']} 네이버 일봉 스냅샷을 받지 못해 받은 봉을 씁니다: {type(exc).__name__}: {exc}")
+        return bars, False
+    last = bars[-1]
+    snap = next((bar for bar in (naver_bar(row) for row in found) if bar is not None and bar.day == last.day), None)
+    if snap is None or abs(snap.close - last.close) > last.close * SNAPSHOT_MAX_GAP:
+        return bars, False
+    volume = snap.volume if (last.volume is not None and snap.volume is not None) else last.volume
+    merged = replace(
+        last,
+        open=snap.open,
+        high=max(snap.high, snap.close),
+        low=min(snap.low, snap.close),
+        close=snap.close,
+        volume=volume,
+    )
+    if merged == last:
+        return bars, False
+    log(f"{spec['name']} 마지막 봉({last.day})을 이번 실행의 네이버 일봉 스냅샷 {snap.close:,.2f} 으로 맞춤(받은 값 {last.close:,.2f})")
+    return bars[:-1] + [merged], True
 
 
 def fetch_bars(spec: dict, target: date, now: datetime) -> tuple[list[Bar], str, bool] | None:
     start = target - timedelta(days=LOOKBACK_CALENDAR_DAYS)
     end = target
+    expected = expected_last_session(spec["market"], target, now)
     candidates: list[tuple[str, list[Bar], bool]] = []
     for source in source_order(spec):
         try:
@@ -1039,14 +1108,18 @@ def fetch_bars(spec: dict, target: date, now: datetime) -> tuple[list[Bar], str,
                 raw, adjusted = fetch_naver(spec, start, end), False
             bars = clip_bars(raw, spec["market"], target, now)
             log(f"{spec['name']} {source} 수신 {len(bars)}봉")
-            if len(bars) >= FULL_BARS:
-                return bars, source, adjusted
             if len(bars) >= MIN_BARS:
                 candidates.append((source, bars, adjusted))
+            # 200봉이 넘고 마지막 봉이 기대한 최신 거래일이면 더 받지 않는다. 덜 갱신된 소스면 다음 소스도 받아 더 최신인 쪽을 고른다.
+            if len(bars) >= FULL_BARS and bars[-1].day >= expected:
+                break
         except Exception as exc:  # noqa: BLE001
             log(f"{spec['name']} {source} 실패: {type(exc).__name__}: {exc}")
     picked = select_bars(candidates)
     if picked is None:
         return None
     source, bars, adjusted = picked
+    if bars[-1].day < expected:
+        log(f"{spec['name']} 마지막 봉 {bars[-1].day} 가 기대한 {expected} 보다 앞섭니다({source})")
+    bars, _ = apply_daily_snapshot(spec, bars, target)
     return bars, source, adjusted

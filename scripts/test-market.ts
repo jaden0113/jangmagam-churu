@@ -918,3 +918,34 @@ console.log("v19.1 us close fallback / retries / session route ok");
   assert.ok(masked.includes("[REDACTED]"));
 }
 console.log("v19.1 qa intraday note / url redaction ok");
+
+// v19.2 QA 수정: MACD 칩 라벨, 홈 마지막 타일(홀수 개) 가로 배치로 360px 홈 높이 줄이기
+{
+  const { readFileSync } = await import("node:fs");
+  const ta = readFileSync(new URL("../src/components/technical-section.tsx", import.meta.url), "utf8");
+  assert.ok(ta.includes("MACD 히스토그램 {ticker.macd?.histogramText}"), "칩 값은 히스토그램이라 라벨에 그대로 적는다");
+  assert.ok(!/>MACD \{ticker\.macd/.test(ta), "'MACD +226.8' 처럼 선 값으로 읽히는 라벨을 쓰지 않는다");
+  const home = readFileSync(new URL("../src/components/home-dashboard.tsx", import.meta.url), "utf8");
+  assert.ok(home.includes("tiles.length % 2 === 1 && index === tiles.length - 1"), "타일이 홀수 개면 마지막 하나가 두 칸을 가로로 쓴다");
+  assert.ok(home.includes("data-wide-tile") && home.includes("col-span-2"));
+  // 홀수 개 규칙: 9개(미 10년물이 마지막)면 마지막만, 짝수 개면 아무도 넓히지 않는다
+  const wideIndex = (count: number) => Array.from({ length: count }, (_, index) => count % 2 === 1 && index === count - 1).findIndex(Boolean);
+  assert.equal(wideIndex(9), 8);
+  assert.equal(wideIndex(8), -1);
+}
+console.log("v19.2 qa macd label / home wide tile ok");
+
+// v19.2 3회차: 네이버 일봉 기준 유지(KRX 15:30 보정 없음) + 재확인이 화면을 함께 바꾼다
+{
+  const { readFileSync } = await import("node:fs");
+  const ta = readFileSync(new URL("../src/components/technical-section.tsx", import.meta.url), "utf8");
+  assert.ok(!ta.includes("krxClose") && !ta.includes("최근 종가 KRX"), "출처 라벨은 'pykrx · 수정주가' 로 되돌렸다");
+  assert.ok(ta.includes('ticker.adjusted ? " · 수정주가" : ""'));
+  const types = readFileSync(new URL("../src/lib/types.ts", import.meta.url), "utf8");
+  assert.ok(!types.includes("krxClose"));
+  const scheduler = readFileSync(new URL("../src/lib/scheduler.ts", import.meta.url), "utf8");
+  assert.ok(scheduler.includes("screens_differ"), "화면끼리 종가가 어긋나면 재확인이 브리프를 통째로 다시 만든다");
+  assert.ok(scheduler.includes('ensureInsights("종가 재생성 뒤", true)'), "재생성 뒤 실시간 인사이트도 같은 확정값으로 새로 만든다");
+  assert.ok(/const result = await runPipeline\(date\);[\s\S]*?const second = result\.ok \? await runVerifyClose\(date\)/.test(scheduler), "재생성 뒤 다시 대조한다");
+}
+console.log("v19.2 rev3 naver basis ok");

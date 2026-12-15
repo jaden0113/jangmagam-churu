@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
@@ -42,10 +42,36 @@ def parse_rows(rows: list[dict]) -> list[tuple[date, float]]:
     return bars
 
 
-def fetch_naver_bars(code: str, start: date, end_inclusive: date, timeout: int = 15, index: bool = False) -> list[tuple[date, float]]:
+# ── 일봉 스냅샷(v19.2) ──────────────────────────────────────────────────────
+# 네이버 일봉의 '오늘 봉' 종가는 15:30 이후 시간외·NXT 체결로 20:00 까지 계속 움직인다. 한 번 만드는 동안 소비자(홈 타일·헤드라인·
+# 기술적 분석·인사이트)가 각자 받으면 같은 날 다른 값을 보게 된다(v18 라이브 QA: 172,900 / 172,800 / 172,700).
+# 그래서 종목·지수마다 일봉 JSON 을 한 프로세스에서 딱 한 번만 받아(daily_rows) 모두가 그 행을 나눠 쓴다.
+SNAPSHOT_DAYS = 600  # 기술적 분석(약 520일)까지 한 번에 덮는다
+_DAILY: dict[tuple[str, bool], tuple[date, list[dict]]] = {}
+_DAILY_READS: dict[tuple[str, bool], int] = {}
+
+
+def reset_daily_snapshot() -> None:
+    """테스트와 새 생성 시작용. 다음 daily_rows 가 다시 받는다."""
+    _DAILY.clear()
+    _DAILY_READS.clear()
+
+
+def daily_read_count(code: str, index: bool = False) -> int:
+    return _DAILY_READS.get((code, index), 0)
+
+
+def daily_rows(code: str, end_inclusive: date, index: bool = False, timeout: int = 15) -> list[dict]:
+    """네이버 일봉 원본 행(오래된 → 최신). 프로세스 안에서 (코드, 지수 여부)마다 한 번만 받고, 요청한 끝 날짜가 받아 둔 끝 날짜보다
+    이틀 넘게 뒤일 때만 다시 받는다(한 번의 생성에서는 일어나지 않는다)."""
+    key = (code, index)
+    cached = _DAILY.get(key)
+    if cached and end_inclusive <= cached[0] + timedelta(days=1):
+        return cached[1]
+    end = end_inclusive + timedelta(days=1)
     response = requests.get(
         (INDEX_CHART_URL if index else CHART_URL).format(code=code),
-        params={"startDateTime": start.strftime("%Y%m%d"), "endDateTime": end_inclusive.strftime("%Y%m%d")},
+        params={"startDateTime": (end_inclusive - timedelta(days=SNAPSHOT_DAYS)).strftime("%Y%m%d"), "endDateTime": end.strftime("%Y%m%d")},
         headers=HEADERS,
         timeout=timeout,
     )
@@ -53,6 +79,25 @@ def fetch_naver_bars(code: str, start: date, end_inclusive: date, timeout: int =
     rows = response.json()
     if not isinstance(rows, list):
         raise RuntimeError("네이버 일봉 형식이 예상과 다릅니다.")
+    _DAILY[key] = (end_inclusive, rows)
+    _DAILY_READS[key] = _DAILY_READS.get(key, 0) + 1
+    return rows
+
+
+def rows_between(rows: list[dict], start: date, end_inclusive: date) -> list[dict]:
+    out = []
+    for row in rows:
+        try:
+            day = datetime.strptime(str(row["localDate"]), "%Y%m%d").date()
+        except (KeyError, ValueError, TypeError):
+            continue
+        if start <= day <= end_inclusive:
+            out.append(row)
+    return out
+
+
+def fetch_naver_bars(code: str, start: date, end_inclusive: date, timeout: int = 15, index: bool = False) -> list[tuple[date, float]]:
+    rows = rows_between(daily_rows(code, end_inclusive, index=index, timeout=timeout), start, end_inclusive)
     bars = parse_rows(rows)
     if not bars:
         raise RuntimeError("네이버 일봉이 비어 있습니다.")
@@ -106,17 +151,7 @@ def parse_ohlc(rows: list[dict]) -> list[dict]:
 
 
 def fetch_naver_ohlc(code: str, start: date, end_inclusive: date, timeout: int = 15, index: bool = False) -> list[dict]:
-    response = requests.get(
-        (INDEX_CHART_URL if index else CHART_URL).format(code=code),
-        params={"startDateTime": start.strftime("%Y%m%d"), "endDateTime": end_inclusive.strftime("%Y%m%d")},
-        headers=HEADERS,
-        timeout=timeout,
-    )
-    response.raise_for_status()
-    rows = response.json()
-    if not isinstance(rows, list):
-        raise RuntimeError("네이버 일봉 형식이 예상과 다릅니다.")
-    return parse_ohlc(rows)
+    return parse_ohlc(rows_between(daily_rows(code, end_inclusive, index=index, timeout=timeout), start, end_inclusive))
 
 
 # ───────────── 네이버 마켓인덱스(환율·유가·달러지수·미국채) 일별 시세 ─────────────
