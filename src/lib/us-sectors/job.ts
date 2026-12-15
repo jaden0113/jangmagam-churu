@@ -7,7 +7,7 @@ import { usSessionForKstRun } from "./format";
 import { usSectorsDir, usSectorsFile } from "./data";
 import { acquireFileLock } from "./lock";
 import path from "node:path";
-import { kstClock, planUsJob } from "./schedule";
+import { backfillInOrder, kstClock, planUsJob, recentUsSessions } from "./schedule";
 
 export type UsJobOutcome =
   | { status: "before_window"; ok: true; skipped: true; kstDate: string }
@@ -27,7 +27,15 @@ export function usSectorsLockFile() {
  * kstDate 를 주지 않으면 오늘(KST).
  */
 export async function ensureUsSectors(reason: string, kstDate: string = seoulToday()): Promise<UsJobOutcome> {
-  const { session, skip } = usSessionForKstRun(kstDate, usHoliday);
+  return ensureUsSession(reason, usSessionForKstRun(kstDate, usHoliday).session);
+}
+
+/**
+ * 세션 날짜(뉴욕)를 직접 정해 만든다. 서버 시작 때 빠진 세션 채우기와 /api/cron?job=us&session= 가 쓴다.
+ * 휴장일이면 건너뛰고, 파일이 있으면 절대 다시 쓰지 않는다(잠금 잡기 전과 잡은 뒤 두 번 확인).
+ */
+export async function ensureUsSession(reason: string, session: string): Promise<UsJobOutcome> {
+  const skip = usHoliday(session);
   if (skip) {
     await logScheduler(`${reason} 미국장 ${session} 휴장(${skip})이라 주도섹터를 만들지 않습니다.`);
     return { status: "holiday", ok: true, skipped: true, session, holiday: skip };
@@ -35,7 +43,10 @@ export async function ensureUsSectors(reason: string, kstDate: string = seoulTod
   if (existsSync(usSectorsFile(session))) return { status: "exists", ok: true, skipped: true, session };
   // 프로세스 사이에서도 한 번에 하나만: 파일 잠금(죽은 프로세스나 10분 넘은 잠금은 남은 잠금으로 보고 다시 잡는다).
   const lock = await acquireFileLock(usSectorsLockFile());
-  if (!lock) return { status: "busy", ok: true, skipped: true, session };
+  if (!lock) {
+    await logScheduler(`${reason} 미국장 ${session} 다른 작업이 돌고 있어 건너뜁니다.`);
+    return { status: "busy", ok: true, skipped: true, session };
+  }
   try {
     if (existsSync(usSectorsFile(session))) return { status: "exists", ok: true, skipped: true, session };
     const result = await runUsSectors(session);
@@ -47,6 +58,14 @@ export async function ensureUsSectors(reason: string, kstDate: string = seoulTod
   } finally {
     await lock.release();
   }
+}
+
+/** 서버를 켠 직후: 최근 미국 거래일 3개 중 파일이 없는 세션을 오래된 것부터 채운다(07:00 전이면 아직 안 끝난 세션은 뺀다). */
+export async function backfillRecentUsSessions(reason: string, now: Date = new Date()) {
+  const sessions = recentUsSessions(kstClock(now), usHoliday);
+  const results = await backfillInOrder(sessions, (session) => ensureUsSession(reason, session));
+  await logScheduler(`${reason} 최근 세션 확인 ${results.map((r) => `${r.session}=${r.outcome ? r.outcome.status : "예외"}`).join(", ")}`).catch(() => undefined);
+  return results;
 }
 
 /** 외부 크론용: 지금(KST) 시각으로 07:00 전인지 먼저 보고, 아니면 ensureUsSectors 와 같은 규칙으로 돈다. */

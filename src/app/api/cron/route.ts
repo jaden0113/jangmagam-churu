@@ -3,9 +3,9 @@ import { NextResponse } from "next/server";
 import { readBrief } from "@/lib/briefs";
 import { logScheduler, runPipeline } from "@/lib/pipeline";
 import { isDate, seoulToday } from "@/lib/paths";
-import { krHoliday } from "@/lib/market/calendar";
-import { runUsSectorsFromCron, type UsJobOutcome } from "@/lib/us-sectors/job";
-import { cronPlan, cronStatus, parseCronJob } from "@/lib/us-sectors/schedule";
+import { krHoliday, usHoliday } from "@/lib/market/calendar";
+import { ensureUsSession, runUsSectorsFromCron, type UsJobOutcome } from "@/lib/us-sectors/job";
+import { cronPlan, cronStatus, parseCronJob, planUsBackfill } from "@/lib/us-sectors/schedule";
 
 function secretOk(request: Request) {
   const expected = process.env.CRON_SECRET || "";
@@ -19,6 +19,8 @@ function secretOk(request: Request) {
  * 외부 크론(ENABLE_SCHEDULER=false 인 서버 이전 대비).
  * - job 없음(또는 both): 예전처럼 한국 브리핑을 만들고, 함께 미국장 주도섹터도 본다.
  * - job=kr: 한국 브리핑만. job=us: 미국장 주도섹터만(실패하면 500).
+ * - job=us&session=YYYY-MM-DD: 그 미국 세션(뉴욕 날짜)을 채운다(백필). 형식이 틀리거나 미래이거나 휴장일·주말이면 400.
+ *   이미 파일이 있으면 절대 덮어쓰지 않고 us.status="exists" 로 200 을 돌려준다. 인증은 위와 같다(CRON_SECRET).
  * - 기본·both 의 HTTP 상태 코드는 한국 브리핑 결과만 따르고, 미국장 결과는 본문 us 에 담는다.
  * 미국장은 서버 안 스케줄러와 같은 규칙이다: 07:00 KST 전에는 만들지 않고, 전날(뉴욕) 세션이 휴장(주말 포함)이면 건너뛰고,
  * 파일이 있으면 건너뛴다. 07:00 뒤 07:30·08:30 등에 다시 부르면 파일이 없을 때만 다시 만든다(재시도).
@@ -30,6 +32,16 @@ async function run(request: Request) {
   const job = parseCronJob(new URL(request.url).searchParams.get("job"));
   if (!job) {
     return NextResponse.json({ ok: false, message: "job 은 kr, us, both 중 하나여야 합니다." }, { status: 400 });
+  }
+  const sessionParam = new URL(request.url).searchParams.get("session");
+  if (sessionParam !== null && job !== "us") {
+    return NextResponse.json({ ok: false, message: "session 은 job=us 에서만 쓸 수 있습니다." }, { status: 400 });
+  }
+  if (job === "us" && sessionParam !== null) {
+    const backfill = planUsBackfill(sessionParam, new Date(), usHoliday);
+    if (!backfill.ok) return NextResponse.json({ ok: false, reason: backfill.reason, message: backfill.message }, { status: backfill.status });
+    const us = await ensureUsSession("cron 미국장 채우기", backfill.session);
+    return NextResponse.json({ ok: us.ok, us }, { status: cronStatus(job, null, us.ok) });
   }
   const plan = cronPlan(job);
   if (plan.usOnly) {

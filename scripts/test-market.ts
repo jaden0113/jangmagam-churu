@@ -777,3 +777,144 @@ console.log("v19 rev1 cron/names ok");
   await fs.rm(dir, { recursive: true, force: true });
 }
 console.log("v19 rev2 cron/lock ok");
+
+// v19.1: 같은 날 늦은 재시도, 서버 시작 때 빠진 세션 채우기, 로그의 표준 출력, /api/cron?job=us&session=
+{
+  const { US_RUN_SLOTS, usCronExpr, US_JOB_LATE_RETRIES, US_STARTUP_BACKFILL_SESSIONS, latestUsSession, recentUsSessions, backfillInOrder, planUsBackfill, kstClock } = await import("../src/lib/us-sectors/schedule.ts");
+  const { appendSchedulerLog, redactSecrets } = await import("../src/lib/scheduler-log.ts");
+  const cron = (await import("node-cron")).default;
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { readFileSync } = await import("node:fs");
+  const at = (iso: string) => kstClock(new Date(iso));
+
+  // 시각표: 07:00·07:30·08:30 + 12:00·16:30·21:00, 모두 화~토, node-cron 이 받아들이는 식
+  assert.deepEqual(US_RUN_SLOTS.map((s) => s.time), ["07:00", "07:30", "08:30", "12:00", "16:30", "21:00"]);
+  assert.deepEqual([...US_JOB_LATE_RETRIES], ["12:00", "16:30", "21:00"]);
+  assert.deepEqual(US_RUN_SLOTS.map((s) => usCronExpr(s.time)), ["0 7 * * 2-6", "30 7 * * 2-6", "30 8 * * 2-6", "0 12 * * 2-6", "30 16 * * 2-6", "0 21 * * 2-6"]);
+  for (const slot of US_RUN_SLOTS) assert.ok(cron.validate(usCronExpr(slot.time)), slot.time);
+  assert.equal(US_RUN_SLOTS.filter((s) => s.reason === "미국장 늦은 재시도").length, 3);
+  // scheduler.ts 는 이 시각표를 그대로 등록하고, 서버 시작 때 세션 채우기를 부른다
+  const sched = readFileSync(new URL("../src/lib/scheduler.ts", import.meta.url), "utf8");
+  assert.ok(sched.includes("for (const slot of US_RUN_SLOTS)") && sched.includes("usCronExpr(slot.time)") && sched.includes('backfillRecentUsSessions("서버 시작")'));
+  assert.ok(!sched.includes('hhmm >= "07:00") void ensureUsSectors'), "옛 시작 때 한 번 만들기는 세션 채우기로 바뀜");
+
+  // 최근 3 거래일, 오래된 순. 07:00 전에는 아직 만들 시각이 안 된 세션을 뺀다
+  assert.equal(US_STARTUP_BACKFILL_SESSIONS, 3);
+  assert.deepEqual(recentUsSessions(at("2026-12-15T11:00:00+09:00"), usHoliday), ["2026-12-10", "2026-12-11", "2026-12-14"]);
+  assert.deepEqual(recentUsSessions(at("2026-12-15T07:00:00+09:00"), usHoliday), ["2026-12-10", "2026-12-11", "2026-12-14"]);
+  assert.deepEqual(recentUsSessions(at("2026-12-15T06:59:00+09:00"), usHoliday), ["2026-12-09", "2026-12-10", "2026-12-11"]);
+  assert.deepEqual(recentUsSessions(at("2026-12-14T10:00:00+09:00"), usHoliday), ["2026-12-09", "2026-12-10", "2026-12-11"], "월요일 아침: 일요일 세션은 없고 금요일이 가장 최근");
+  assert.deepEqual(recentUsSessions(at("2026-12-26T09:00:00+09:00"), usHoliday), ["2026-12-22", "2026-12-23", "2026-12-24"], "크리스마스 휴장은 건너뜀");
+  assert.deepEqual(recentUsSessions(at("2026-11-27T10:00:00+09:00"), usHoliday), ["2026-11-23", "2026-11-24", "2026-11-25"], "추수감사절 건너뜀");
+  assert.equal(latestUsSession(at("2026-12-15T11:00:00+09:00"), usHoliday), "2026-12-14");
+  assert.equal(recentUsSessions(at("2026-12-15T11:00:00+09:00"), usHoliday, 1).length, 1);
+
+  // 오래된 것부터 하나씩, 하나가 던져도 다음으로
+  {
+    const order: string[] = [];
+    let running = 0;
+    let maxRunning = 0;
+    const results = await backfillInOrder(["2026-12-10", "2026-12-11", "2026-12-14"], async (session) => {
+      running++;
+      maxRunning = Math.max(maxRunning, running);
+      await new Promise((r) => setTimeout(r, 5));
+      order.push(session);
+      running--;
+      if (session === "2026-12-11") throw new Error("boom");
+      return session === "2026-12-10" ? "exists" : "created";
+    });
+    assert.deepEqual(order, ["2026-12-10", "2026-12-11", "2026-12-14"]);
+    assert.equal(maxRunning, 1, "동시에 돌지 않는다");
+    assert.deepEqual(results.map((r) => r.outcome ?? "error"), ["exists", "error", "created"]);
+    assert.ok(results[1].error?.includes("boom"));
+  }
+  // job.ts: 파일이 있으면 다시 쓰지 않고(잠금 전·후 두 번 확인), 세션 채우기는 파일 잠금을 쓰는 같은 함수를 부른다
+  const job = readFileSync(new URL("../src/lib/us-sectors/job.ts", import.meta.url), "utf8");
+  assert.equal(job.split("existsSync(usSectorsFile(session))").length - 1, 2);
+  assert.ok(job.includes("backfillInOrder(sessions, (session) => ensureUsSession(reason, session))") && job.includes("acquireFileLock(usSectorsLockFile())"));
+
+  // /api/cron?job=us&session=YYYY-MM-DD 의 허용 규칙
+  const plan = (session: string | null, iso: string) => planUsBackfill(session, new Date(iso), usHoliday);
+  const now = "2026-12-15T11:00:00+09:00";
+  assert.deepEqual(plan("2026-12-14", now), { ok: true, session: "2026-12-14" });
+  assert.deepEqual(plan("2026-12-11", now), { ok: true, session: "2026-12-11" });
+  for (const bad of [null, "", "abc", "2026-12-1", "2026-13-01", "2026-02-30", "20261214", "2026-12-14T00:00", " 2026-12-14"]) {
+    const p = plan(bad, now);
+    assert.ok(!p.ok && p.status === 400 && p.reason === "invalid", String(bad));
+  }
+  assert.deepEqual(plan("2023-12-29", now), { ok: false, status: 400, reason: "too_old", message: plan("2023-12-29", now).ok ? "" : (plan("2023-12-29", now) as { message: string }).message });
+  for (const future of ["2026-12-15", "2026-12-16", "2027-01-05", "2026-12-29"]) {
+    const p = plan(future, now);
+    assert.ok(!p.ok && p.status === 400 && p.reason === "future", future);
+  }
+  // 07:00 KST 전에는 어제 세션도 아직 미래
+  assert.ok(!plan("2026-12-14", "2026-12-15T06:59:00+09:00").ok);
+  assert.equal((plan("2026-12-14", "2026-12-15T06:59:00+09:00") as { reason: string }).reason, "future");
+  assert.ok(plan("2026-12-11", "2026-12-15T06:59:00+09:00").ok);
+  // 주말·휴장일
+  const sat = plan("2026-12-12", now);
+  assert.ok(!sat.ok && sat.reason === "holiday" && sat.message.includes("주말"));
+  assert.equal((plan("2026-12-25", now) as { reason: string }).reason, "holiday", "미래라도 휴장일이면 휴장일 사유");
+  const xmas = plan("2026-12-25", "2026-12-28T10:00:00+09:00");
+  assert.ok(!xmas.ok && xmas.status === 400 && xmas.reason === "holiday");
+  assert.ok(plan("2026-12-24", "2026-12-28T10:00:00+09:00").ok, "조기 폐장일은 거래일");
+  // route.ts: 인증이 먼저(그대로), session 은 job=us 에서만, 검증 실패는 400, 이미 있으면 덮어쓰지 않는 ensureUsSession
+  const route = readFileSync(new URL("../src/app/api/cron/route.ts", import.meta.url), "utf8");
+  assert.ok(route.indexOf("secretOk(request)") < route.indexOf('searchParams.get("session")'), "인증이 session 처리보다 먼저");
+  assert.ok(route.includes("timingSafeEqual") && route.includes("status: 401") && route.includes("CRON_SECRET"));
+  assert.ok(route.includes("planUsBackfill(sessionParam, new Date(), usHoliday)") && route.includes("status: backfill.status") && route.includes("ensureUsSession("));
+  assert.ok(route.includes('job !== "us"') && route.includes("session 은 job=us 에서만"));
+
+  // 로그: 파일과 표준 출력에 같은 줄, 비밀은 가림
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sched-log-"));
+  const env = { PATH: "/usr/bin", MAGAM_ADMIN_PASSWORD: "hunter2-admin-pass", CRON_SECRET: "cron-secret-value", XAI_API_KEY: "xai-key-123456", RAILWAY_API_TOKEN: "rw-token-abcdef", SHORT_TOKEN: "abc", PORT: "3847" };
+  const out: string[] = [];
+  const written = await appendSchedulerLog(
+    dir,
+    "미국장 주도섹터 ok=false | pass=hunter2-admin-pass cron=cron-secret-value xai-key-123456 Authorization: Bearer abcdefghijklmnop.qrs\n두 번째 줄 3847",
+    { out: (text) => out.push(text), now: new Date("2026-12-15T02:07:00Z"), env },
+  );
+  const fileText = readFileSync(path.join(dir, "scheduler.log"), "utf8");
+  assert.equal(fileText, written + "\n");
+  assert.ok(fileText.startsWith("2026-12-15 11:07:00 미국장 주도섹터 ok=false"));
+  assert.equal(out.length, 1);
+  assert.ok(out[0].startsWith("[scheduler] 2026-12-15 11:07:00 미국장"), "표준 출력에도 같은 줄");
+  assert.ok(!out[0].includes("\n") && out[0].includes("두 번째 줄 3847"), "표준 출력은 한 줄 / 짧은 값·PORT 는 그대로");
+  for (const secret of ["hunter2-admin-pass", "cron-secret-value", "xai-key-123456", "abcdefghijklmnop"]) {
+    assert.ok(!fileText.includes(secret) && !out[0].includes(secret), secret);
+  }
+  assert.ok(out[0].includes("[REDACTED]"));
+  assert.equal(redactSecrets("plain line", env), "plain line");
+  await appendSchedulerLog(dir, "둘째", { out: (text) => out.push(text), env });
+  assert.equal(readFileSync(path.join(dir, "scheduler.log"), "utf8").trim().split("\n").length, 3, "이어서 쓴다(새 줄 3개: 본문 2줄 + 둘째)");
+  await fs.rm(dir, { recursive: true, force: true });
+  // pipeline.ts 의 logScheduler 는 이 함수를 쓴다
+  const pipe = readFileSync(new URL("../src/lib/pipeline.ts", import.meta.url), "utf8");
+  assert.ok(pipe.includes("appendSchedulerLog(path.join(dataRoot(), \"logs\"), line)"));
+}
+console.log("v19.1 us close fallback / retries / session route ok");
+
+// v19.1 QA 수정: 장중 종가 안내 문구(일부 / 전부), URL 이 들어간 환경 변수 값 가리기
+{
+  const { intradayNote, INTRADAY_NOTE, INTRADAY_NOTE_ALL } = await import("../src/lib/us-sectors/format.ts");
+  const { redactSecrets } = await import("../src/lib/scheduler-log.ts");
+  const base = { valueTop: { items: [] }, gainers: { items: [] }, sectorEtfs: { items: [] } } as never as { valueTop: { items: never[] }; gainers: { items: never[] }; sectorEtfs: { items: never[] } };
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 609, missing: 0, missingSample: [], intradayClose: 0 } } as never), null, "장중 종가가 없으면 안내 없음");
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 609, missing: 0, missingSample: [] } } as never), null, "옛 파일(개수 없음)");
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 609, missing: 0, missingSample: [], intradayClose: 1 } } as never), INTRADAY_NOTE);
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 600, missing: 9, missingSample: [], intradayClose: 599 } } as never), INTRADAY_NOTE, "일부만");
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 609, missing: 0, missingSample: [], intradayClose: 609 } } as never), INTRADAY_NOTE_ALL, "전부");
+  assert.equal(intradayNote({ ...base, universe: { total: 609, received: 580, missing: 29, missingSample: [], intradayClose: 580 } } as never), INTRADAY_NOTE_ALL, "받은 종목 전부가 장중 종가");
+  assert.equal(INTRADAY_NOTE, "일부 종가는 장 마감 직전 가격");
+  assert.equal(INTRADAY_NOTE_ALL, "종가는 장 마감 직전 가격 기준");
+  // 옛 파일: 개수는 없고 행에 closeSource 만 있으면 일부로 본다
+  assert.equal(intradayNote({ ...base, universe: { total: 1, received: 1, missing: 0, missingSample: [] }, gainers: { items: [{ closeSource: "intraday" }] } } as never), INTRADAY_NOTE);
+
+  const env = { DATABASE_URL: "postgres://user:pw@db.internal:5432/app", REDIS_URL: "redis://cache:6379/0", SITE_URL: "https://example.test", MAGAM_ADMIN_PASSWORD: "admin-pass-xyz" };
+  const masked = redactSecrets("db=postgres://user:pw@db.internal:5432/app cache=redis://cache:6379/0 site=https://example.test pw=admin-pass-xyz", env);
+  assert.ok(!masked.includes("db.internal") && !masked.includes("cache:6379") && !masked.includes("admin-pass-xyz"), masked);
+  assert.ok(masked.includes("[REDACTED]"));
+}
+console.log("v19.1 qa intraday note / url redaction ok");

@@ -12,7 +12,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { briefsRoot, seoulToday } from "./paths";
 import { krHoliday } from "./market/calendar";
-import { ensureUsSectors } from "./us-sectors/job";
+import { backfillRecentUsSessions, ensureUsSectors } from "./us-sectors/job";
+import { US_RUN_SLOTS, usCronExpr } from "./us-sectors/schedule";
 import { takeSnapshot, todaySnapshotExists } from "./backup";
 import { readFile } from "node:fs/promises";
 
@@ -244,14 +245,13 @@ export function startScheduler() {
   cron.schedule("0 7 * * *", () => {
     void ensureFuture("아침 갱신");
   }, { timezone: "Asia/Seoul" });
-  // 미국장 주도섹터: 07:00 에 만들고, 실패했거나 야후 일봉이 늦으면 07:30·08:30 에 한 번씩 더 본다(파일이 있으면 건너뜀).
-  // 월요일 아침(KST)은 미국 일요일이라 화~토만 돈다. 휴장일은 ensureUsSectors 가 건너뛴다.
-  cron.schedule("0,30 7 * * 2-6", () => {
-    void ensureUsSectors("미국장 마감 갱신");
-  }, { timezone: "Asia/Seoul" });
-  cron.schedule("30 8 * * 2-6", () => {
-    void ensureUsSectors("미국장 마감 재시도");
-  }, { timezone: "Asia/Seoul" });
+  // 미국장 주도섹터: 07:00 에 만들고, 실패했거나 야후 일봉이 늦으면 07:30·08:30 에, 그래도 없으면 같은 날 12:00·16:30·21:00 에 한 번씩 더 본다
+  // (US_RUN_SLOTS, 파일이 있으면 아무것도 하지 않음). 월요일 아침(KST)은 미국 일요일이라 화~토만 돈다. 휴장일은 ensureUsSectors 가 건너뛴다.
+  for (const slot of US_RUN_SLOTS) {
+    cron.schedule(usCronExpr(slot.time), () => {
+      void ensureUsSectors(slot.reason);
+    }, { timezone: "Asia/Seoul" });
+  }
   // 장중 감시(전략 신호 기록·푸시 알림)와 미국 지표 자료 갱신: 5분마다
   cron.schedule("*/5 * * * *", () => {
     void ensureMacro("정기 갱신").then(() => ensureInsights("정기 갱신")).then(() => runMonitor());
@@ -266,11 +266,9 @@ export function startScheduler() {
   setTimeout(() => void ensureInsights("서버 시작", true), 50_000);
   setTimeout(() => void ensureMacro("서버 시작", true), 30_000);
   setTimeout(() => void ensureCloseFinal("서버 시작"), 90_000);
-  // 서버를 켠 직후 오늘 아침(07:00 이후) 만들었어야 할 미국장 주도섹터가 없으면 한 번 만든다. 07:00 전에는 미국장이 끝나지 않았을 수 있어 기다린다.
-  setTimeout(() => {
-    const hhmm = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
-    if (hhmm >= "07:00") void ensureUsSectors("서버 시작");
-  }, 70_000);
+  // 서버를 켠 직후: 최근 미국 거래일 3개 중 자료가 없는 세션을 오래된 것부터 채운다(파일 잠금 사용, 휴장일·이미 있는 세션은 건너뜀).
+  // 07:00 전이면 아직 만들 시각이 안 된 세션은 대상이 아니다(recentUsSessions).
+  setTimeout(() => void backfillRecentUsSessions("서버 시작"), 70_000);
   // 하루 한 번 스냅샷(브리핑이 만들어진 뒤인 17:10 KST). 7개 순환.
   cron.schedule("10 17 * * *", () => {
     void takeSnapshot().then((r) => logScheduler(`백업 스냅샷 ${r.message}`));

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 import us_sectors
@@ -269,6 +269,219 @@ class FailureTest(unittest.TestCase):
                 (root / day / "data.json").write_text(json.dumps({"quotes": [{"id": "KRW", "close": rate}], "fx": {"final": day != "2026-12-11"}}), encoding="utf-8")
             fx = us_sectors.usdkrw_from_briefs(root, date(2026, 12, 15))
             self.assertEqual((fx["rate"], fx["date"], fx["provisional"]), (1460.2, "2026-12-11", True))
+
+
+# ── v19.1: 일봉 종가가 빈 날은 장중 마지막 봉으로 채운다 ──
+def _frame(rows_by_symbol: dict, tz: str | None = "America/New_York"):
+    """{티커: [(ISO 시각(뉴욕), 종가, 거래량)]} → yfinance 모양(열 MultiIndex: 티커, 필드) 프레임."""
+    import pandas as pd
+
+    parts = {}
+    for symbol, rows in rows_by_symbol.items():
+        idx = pd.DatetimeIndex([pd.Timestamp(r[0]) for r in rows])
+        idx = idx.tz_localize(tz) if tz else idx
+        parts[symbol] = pd.DataFrame({"Close": [r[1] for r in rows], "Volume": [r[2] for r in rows]}, index=idx)
+    return pd.concat(parts, axis=1)
+
+
+class IntradayFallbackTest(unittest.TestCase):
+    session = date(2026, 12, 14)
+
+    def test_nan_close_with_volume_is_kept_as_none_and_without_volume_dropped(self):
+        frame = _frame({"AAA": [("2026-12-11", 10.0, 100.0), ("2026-12-14", float("nan"), 500.0)], "BBB": [("2026-12-11", 20.0, 100.0), ("2026-12-14", float("nan"), 0.0)]})
+        got = us_sectors.bars_from_frame(frame, ["AAA", "BBB"])
+        self.assertEqual(got["AAA"], [(date(2026, 12, 11), 10.0, 100.0), (date(2026, 12, 14), None, 500.0)])
+        self.assertEqual(got["BBB"], [(date(2026, 12, 11), 20.0, 100.0)])
+
+    def test_quote_needs_real_close_and_real_previous_close(self):
+        self.assertIsNone(us_sectors.quote_for([(date(2026, 12, 11), 10.0, 1.0), (self.session, None, 500.0)], self.session))
+        self.assertIsNone(us_sectors.quote_for([(date(2026, 12, 11), None, 1.0), (self.session, 11.0, 500.0)], self.session))
+        q = us_sectors.quote_for([(date(2026, 12, 11), 10.0, 1.0), (self.session, 11.0, 500.0)], self.session)
+        self.assertEqual((q["close"], q["prevClose"], q["changePct"]), (11.0, 10.0, 10.0))
+
+    def test_last_regular_bar_close_5m_ignores_premarket_and_after_hours(self):
+        frame = _frame({"AAA": [
+            ("2026-12-14 09:25", 1.0, 10), ("2026-12-14 09:30", 2.0, 10), ("2026-12-14 15:50", 3.0, 10),
+            ("2026-12-14 15:55", 4.0, 10), ("2026-12-14 16:00", 5.0, 10), ("2026-12-14 17:30", 6.0, 10),
+            ("2026-12-11 15:55", 9.0, 10), ("2026-12-15 09:30", 7.0, 10),
+        ]})
+        self.assertEqual(us_sectors.intraday_closes_from_frame(frame, ["AAA"], self.session), {"AAA": 4.0})
+
+    def test_nan_last_bar_uses_previous_valid_bar_and_missing_symbol_is_skipped(self):
+        frame = _frame({"AAA": [("2026-12-14 15:50", 3.0, 10), ("2026-12-14 15:55", float("nan"), 0)], "CCC": [("2026-12-11 15:55", 9.0, 10)]})
+        self.assertEqual(us_sectors.intraday_closes_from_frame(frame, ["AAA", "BBB", "CCC"], self.session), {"AAA": 3.0})
+
+    def test_hourly_last_bar_and_naive_index(self):
+        frame = _frame({"AAA": [("2026-12-14 14:30", 3.0, 10), ("2026-12-14 15:30", 4.5, 10)]}, tz=None)
+        self.assertEqual(us_sectors.intraday_closes_from_frame(frame, ["AAA"], self.session, "1h"), {"AAA": 4.5})
+        # 간격을 5분으로 보면 15:30 봉은 마감 직전 봉이 아니다
+        self.assertEqual(us_sectors.intraday_closes_from_frame(frame, ["AAA"], self.session), {})
+
+    def test_early_close_session_stops_at_1300(self):
+        frame = _frame({"AAA": [("2026-11-27 12:55", 3.0, 10), ("2026-11-27 13:00", 4.0, 10), ("2026-11-27 13:05", 5.0, 10)]})
+        self.assertEqual(us_sectors.intraday_closes_from_frame(frame, ["AAA"], date(2026, 11, 27)), {"AAA": 3.0})
+
+    def _bars(self, closes: dict):
+        out = us_sectors.Bars()
+        for symbol, close in closes.items():
+            out[symbol] = [(date(2026, 12, 11), 10.0, 100.0), (self.session, close, 500.0)]
+        return out
+
+    def test_fill_uses_5m_then_1h_and_drops_tickers_without_intraday(self):
+        bars = self._bars({"A5": None, "A1": None, "NONE": None, "OK": 12.0})
+        calls = []
+        frames = {
+            "5m": _frame({"A5": [("2026-12-14 15:55", 11.0, 1)]}),
+            "1h": _frame({"A1": [("2026-12-14 15:30", 9.0, 1)]}),
+        }
+
+        def downloader(symbols, session, interval):
+            calls.append((interval, list(symbols)))
+            return frames[interval]
+
+        counts = us_sectors.fill_intraday_closes(bars, ["A5", "A1", "NONE", "OK"], self.session, downloader)
+        self.assertEqual(calls, [("5m", ["A5", "A1", "NONE"]), ("1h", ["A1", "NONE"])])
+        self.assertEqual(counts, {"empty": 3, "5m": 1, "1h": 1, "dropped": 1, "stale": 0})
+        self.assertEqual(bars.intraday, {"A5", "A1"})
+        self.assertEqual(bars["A5"][1][1], 11.0)
+        self.assertEqual(bars["A1"][1][1], 9.0)
+        self.assertIsNone(bars["NONE"][1][1])
+        self.assertEqual(bars["OK"][1][1], 12.0)  # 일봉 종가가 있으면 그대로
+        # 직전 종가는 일봉의 진짜 종가, 등락률은 그걸로 계산
+        q = us_sectors.quote_for(bars["A5"], self.session)
+        self.assertEqual((q["prevClose"], q["close"], q["changePct"]), (10.0, 11.0, 10.0))
+        self.assertIsNone(us_sectors.quote_for(bars["NONE"], self.session))
+        self.assertEqual(us_sectors.quote_for(bars["OK"], self.session)["changePct"], 20.0)
+
+    def test_no_intraday_download_when_all_closes_exist(self):
+        bars = self._bars({"A": 11.0})
+        us_sectors.fill_intraday_closes(bars, ["A"], self.session, lambda *a: self.fail("받으면 안 된다"))
+        self.assertEqual(bars.intraday, set())
+
+    def test_intraday_download_error_keeps_going(self):
+        bars = self._bars({"A": None})
+
+        def boom(symbols, session, interval):
+            raise RuntimeError("429")
+
+        counts = us_sectors.fill_intraday_closes(bars, ["A"], self.session, boom)
+        self.assertEqual((counts["empty"], counts["dropped"]), (1, 1))
+
+    def test_fetch_all_does_not_retry_tickers_whose_bar_exists_with_empty_close(self):
+        symbols = ["NANC", "GONE", "FINE"]
+        downloads: list[list[str]] = []
+        original = (us_sectors.download, us_sectors.bars_from_frame)
+        daily = {
+            "NANC": [(date(2026, 12, 11), 10.0, 100.0), (self.session, None, 500.0)],
+            "FINE": [(date(2026, 12, 11), 10.0, 100.0), (self.session, 10.5, 500.0)],
+        }
+        try:
+            us_sectors.download = lambda syms, s: downloads.append(list(syms)) or list(syms)
+            us_sectors.bars_from_frame = lambda frame, syms: {s: list(daily[s]) for s in syms if s in daily}
+            bars = us_sectors.fetch_all(symbols, self.session, sleep=lambda _s: None, intraday=lambda syms, s, iv: _frame({"NANC": [("2026-12-14 15:55", 10.2, 1)]}))
+        finally:
+            us_sectors.download, us_sectors.bars_from_frame = original
+        self.assertEqual(downloads, [symbols, ["GONE"], ["GONE"]])  # 종가만 빈 NANC 는 다시 받지 않는다
+        self.assertEqual(bars.intraday, {"NANC"})
+
+    def test_run_saves_with_intraday_marks_and_note_count(self):
+        universe = us_sectors.load_json(us_sectors.UNIVERSE_FILE)
+        symbols = [t["symbol"] for t in universe["tickers"]]
+
+        def fake(syms, session):
+            out = us_sectors.Bars({s: [(date(2026, 12, 11), 100.0, 1_000_000.0), (session, 101.0 if i % 2 else None, 1_000_000.0)] for i, s in enumerate(syms)})
+            for i, s in enumerate(syms):
+                if i % 2 == 0 and i % 4 != 0:  # 일부만 장중으로 채워짐
+                    out[s][1] = (session, 102.0, 1_000_000.0)
+                    out.intraday.add(s)
+            return out
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code, result = us_sectors.run(Path(tmp), date(2026, 12, 14), datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc), None, fetch=fake)
+            self.assertEqual(code, 0)
+            self.assertGreater(result["intradayClose"], 0)
+            payload = json.loads((Path(tmp) / "2026-12-14.json").read_text(encoding="utf-8"))
+            self.assertEqual(payload["universe"]["intradayClose"], result["intradayClose"])
+            marked = [r for block in ("valueTop", "gainers") for r in payload[block]["items"] if r.get("closeSource")]
+            self.assertTrue(all(r["closeSource"] == "intraday" and r["close"] == 102.0 and r["prevClose"] == 100.0 and r["changePct"] == 2.0 for r in marked))
+            self.assertTrue(all("closeSource" not in r for block in ("valueTop", "gainers") for r in payload[block]["items"] if r["close"] == 101.0))
+
+    def test_minimum_coverage_still_applies_after_fill(self):
+        symbols_total = len(us_sectors.load_json(us_sectors.UNIVERSE_FILE)["tickers"])
+
+        def fake(syms, session):
+            out = us_sectors.Bars({s: [(date(2026, 12, 11), 100.0, 1.0e6), (session, None, 1.0e6)] for s in syms})
+            for s in syms[: symbols_total // 2 - 1]:  # 절반보다 1개 적게 채움
+                out[s][1] = (session, 101.0, 1.0e6)
+                out.intraday.add(s)
+            return out
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code, result = us_sectors.run(Path(tmp), date(2026, 12, 14), datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc), None, fetch=fake)
+            self.assertEqual((code, result["reason"]), (1, "data"))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    # ── 오래된 장중 봉은 쓰지 않는다(조기 폐장일 포함) ──
+    def test_regular_day_boundary_1550_is_kept_and_1545_is_stale(self):
+        frame = _frame({
+            "B1550": [("2026-12-11 15:45", 1.0, 1), ("2026-12-11 15:50", 10.0, 1)],
+            "B1555": [("2026-12-11 15:55", 11.0, 1)],
+            "S1545": [("2026-12-11 15:40", 1.0, 1), ("2026-12-11 15:45", 12.0, 1)],
+            "S1200": [("2026-12-11 12:00", 13.0, 1)],
+        })
+        stale: set[str] = set()
+        got = us_sectors.intraday_closes_from_frame(frame, ["B1550", "B1555", "S1545", "S1200"], date(2026, 12, 11), "5m", stale)
+        self.assertEqual(got, {"B1550": 10.0, "B1555": 11.0})
+        self.assertEqual(stale, {"S1545", "S1200"})
+        self.assertEqual(us_sectors.fresh_from(date(2026, 12, 11), "5m"), time(15, 50))
+
+    def test_early_close_boundary_1250_is_kept_and_1245_is_stale(self):
+        early = date(2026, 11, 27)
+        frame = _frame({
+            "B1250": [("2026-11-27 12:50", 10.0, 1)],
+            "B1255": [("2026-11-27 12:55", 11.0, 1)],
+            "S1245": [("2026-11-27 12:40", 1.0, 1), ("2026-11-27 12:45", 12.0, 1)],
+            "LATE": [("2026-11-27 12:55", 5.0, 1), ("2026-11-27 13:00", 6.0, 1)],  # 13:00 이후 봉은 정규장이 아님
+        })
+        stale: set[str] = set()
+        got = us_sectors.intraday_closes_from_frame(frame, ["B1250", "B1255", "S1245", "LATE"], early, "5m", stale)
+        self.assertEqual(got, {"B1250": 10.0, "B1255": 11.0, "LATE": 5.0})
+        self.assertEqual(stale, {"S1245"})
+        self.assertEqual(us_sectors.fresh_from(early, "5m"), time(12, 50))
+        # 같은 12:45 봉이라도 보통 날이면 오래된 봉
+        self.assertEqual(us_sectors.fresh_from(date(2026, 12, 24), "5m"), time(12, 50))
+
+    def test_hourly_freshness_regular_and_early_close(self):
+        reg = _frame({"OK": [("2026-12-11 15:30", 1.0, 1)], "OLD": [("2026-12-11 14:30", 2.0, 1)]})
+        stale: set[str] = set()
+        self.assertEqual(us_sectors.intraday_closes_from_frame(reg, ["OK", "OLD"], date(2026, 12, 11), "1h", stale), {"OK": 1.0})
+        self.assertEqual(stale, {"OLD"})
+        early = _frame({"OK": [("2026-11-27 12:30", 1.0, 1)], "OLD": [("2026-11-27 11:30", 2.0, 1)]})
+        self.assertEqual(us_sectors.intraday_closes_from_frame(early, ["OK", "OLD"], date(2026, 11, 27), "1h"), {"OK": 1.0})
+
+    def test_fill_drops_stale_tickers_and_does_not_refill_them_from_hourly(self):
+        early = date(2026, 11, 27)
+        bars = us_sectors.Bars()
+        for symbol in ("FRESH", "STALE", "NONE"):
+            bars[symbol] = [(date(2026, 11, 25), 10.0, 100.0), (early, None, 500.0)]
+        calls = []
+        frames = {
+            "5m": _frame({"FRESH": [("2026-11-27 12:55", 11.0, 1)], "STALE": [("2026-11-27 12:45", 14.0, 1)]}),
+            "1h": _frame({"STALE": [("2026-11-27 12:30", 13.9, 1)]}),
+        }
+
+        def downloader(symbols, session, interval):
+            calls.append((interval, list(symbols)))
+            return frames[interval]
+
+        counts = us_sectors.fill_intraday_closes(bars, ["FRESH", "STALE", "NONE"], early, downloader)
+        self.assertEqual(calls, [("5m", ["FRESH", "STALE", "NONE"]), ("1h", ["NONE"])])
+        self.assertEqual(counts, {"empty": 3, "5m": 1, "1h": 0, "dropped": 2, "stale": 1})
+        self.assertEqual(bars.intraday, {"FRESH"})
+        self.assertIsNone(bars["STALE"][1][1])
+        self.assertIsNone(bars["NONE"][1][1])
+        self.assertIsNotNone(us_sectors.quote_for(bars["FRESH"], early))
+        self.assertIsNone(us_sectors.quote_for(bars["STALE"], early))
 
 
 if __name__ == "__main__":

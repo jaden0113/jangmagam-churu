@@ -1,10 +1,9 @@
 import type { CSSProperties } from "react";
 import type { UsSectorCount, UsSectorEtfRow, UsSectorsData, UsStockRow } from "@/lib/us-sectors/types";
-import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, kstStamp, legendText, sectorColor, splitColumns } from "@/lib/us-sectors/format";
+import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, intradayNote, kstStamp, legendText, sectorColor, splitColumns } from "@/lib/us-sectors/format";
 import { tone } from "@/lib/format";
 
 const MISSING = "데이터 없음";
-
 function chipStyle(sector: string): CSSProperties {
   const c = sectorColor(sector);
   return {
@@ -161,6 +160,7 @@ export function UsSectorsView({ data }: { data: UsSectorsData | null }) {
   const [left, right] = splitColumns(valueItems);
   const status = data.kind === "intraday" ? "장중" : data.status || "미국장 마감";
   const fx = data.fx;
+  const intradayNoteText = intradayNote(data);
 
   return (
     <>
@@ -169,6 +169,11 @@ export function UsSectorsView({ data }: { data: UsSectorsData | null }) {
         <span className="tabular-nums text-muted-foreground">{kstStamp(data.asOf)} 기준(KST)</span>
         {data.earlyClose ? <span className="text-muted-foreground">· 조기 폐장({data.earlyClose})</span> : null}
       </div>
+      {intradayNoteText ? (
+        <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground" data-testid="intraday-note">
+          * {intradayNoteText}
+        </p>
+      ) : null}
 
       <section className="mt-3 scroll-mt-4 rounded-2xl border border-border bg-card px-1.5 py-3.5" aria-labelledby="us-value">
         <div className="px-1">

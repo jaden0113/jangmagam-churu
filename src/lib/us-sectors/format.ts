@@ -1,5 +1,5 @@
 // 미국장 탭 표시용 순수 함수(서버·클라이언트·테스트 공용).
-import type { UsSectorCount } from "./types.ts";
+import type { UsSectorCount, UsSectorsData } from "./types.ts";
 
 export const FALLBACK_SECTOR = "기타";
 
@@ -140,3 +140,24 @@ export function usSessionForKstRun(kstDate: string, usHoliday: (ymd: string) => 
   const session = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
   return { session, skip: usHoliday(session) };
 }
+
+/** 일봉 종가가 비어(야후 지연) 장 마감 직전 가격으로 채운 종목이 있는 세션에 붙는 안내. 360px 에서도 한 줄. */
+export const INTRADAY_NOTE = "일부 종가는 장 마감 직전 가격";
+/** 받은 종목의 종가가 모두 장 마감 직전 가격일 때. */
+export const INTRADAY_NOTE_ALL = "종가는 장 마감 직전 가격 기준";
+
+/**
+ * 장중 종가 안내 문구. 없으면 null, 받은 종목 중 일부만 장중 종가면 INTRADAY_NOTE, 전부면 INTRADAY_NOTE_ALL.
+ * universe.intradayClose 가 없는 옛 파일은 목록 행의 closeSource 로만 판단한다(일부로 봄).
+ */
+export function intradayNote(data: Pick<UsSectorsData, "universe" | "valueTop" | "gainers" | "sectorEtfs">): string | null {
+  const count = data.universe?.intradayClose;
+  const received = data.universe?.received ?? 0;
+  if (typeof count === "number") {
+    if (count <= 0) return null;
+    return received > 0 && count >= received ? INTRADAY_NOTE_ALL : INTRADAY_NOTE;
+  }
+  const any = [...(data.valueTop?.items ?? []), ...(data.gainers?.items ?? []), ...(data.sectorEtfs?.items ?? [])].some((row) => row.closeSource === "intraday");
+  return any ? INTRADAY_NOTE : null;
+}
+
