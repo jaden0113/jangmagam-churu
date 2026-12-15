@@ -100,12 +100,22 @@ def main() -> int:
     stale = legacy_tags(brief.get("hashtags", []), post.read_text(encoding="utf-8") if post.exists() else "")
     bars_by_code: dict[str, list[tuple[date, float]]] = {}
     errors: list[str] = []
+    # v19.2 부터 한국 종목 종가는 KRX 정규장 종가(15:30 분봉)다. 그 기준으로 만든 브리프는 같은 기준으로 대조한다.
+    # 분봉 보관 범위(최근 약 7영업일)를 지난 날은 대조할 수 없어 건너뛴다(일봉 종가와 비교하면 NXT 체결 때문에 늘 달라 보인다).
+    krx_basis = "KRX 정규장" in str(brief.get("priceBasis", ""))
     for quote in quotes:
         code = code_of(str(quote.get("ticker", "")))
         if not code or code in bars_by_code:
             continue
         try:
-            bars_by_code[code] = naver_prices.fetch_naver_bars(code, day - timedelta(days=14), day + timedelta(days=1), index=code in naver_prices.INDEX_CODES.values())
+            is_index = code in naver_prices.INDEX_CODES.values()
+            bars = naver_prices.fetch_naver_bars(code, day - timedelta(days=14), day + timedelta(days=1), index=is_index)
+            if krx_basis and not is_index:
+                closes = naver_prices.fetch_krx_closes(code, day)
+                if not naver_prices.krx_applicable(bars, closes, day):
+                    continue
+                bars, _ = naver_prices.apply_krx_closes(bars, closes, day)
+            bars_by_code[code] = bars
         except Exception as exc:  # noqa: BLE001 - 네이버가 안 되면 확인하지 못한 것으로 둔다(재생성하지 않음)
             errors.append(f"{code}: {type(exc).__name__}")
     mismatches = find_mismatches(quotes, bars_by_code, day)

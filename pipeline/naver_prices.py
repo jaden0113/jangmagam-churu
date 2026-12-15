@@ -1,11 +1,13 @@
-"""한국 종목 종가: 네이버 금융(KRX 체결 기준) 일봉. Yahoo 일봉이 장 마감 동시호가 반영 전 값을 가지는 일이 있어
+"""한국 종목 종가: KRX 정규장 종가(15:30 동시호가 체결가)를 기준으로 쓴다(v19.2, 아래 'KRX 정규장 종가' 절).
+v19.1 까지는 네이버 금융 일봉 종가를 썼는데 그 종가는 15:30 이후 시간외·NXT 체결이 섞여 시각마다 바뀐다.
+다음은 v19.1 까지의 설명이다 — 네이버 금융(KRX 체결 기준) 일봉. Yahoo 일봉이 장 마감 동시호가 반영 전 값을 가지는 일이 있어
 (2026-11-30 삼성전자 Yahoo 191,700 ↔ KRX 종가 191,100) 한국 종목은 네이버를 우선하고 Yahoo 는 대체용으로만 쓴다.
 종가와 전일 종가는 모두 이 일봉 한 계열에서 가져온다(/basic 의 '전일 대비'는 통합 시세 기준이라 쓰지 않는다)."""
 
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
@@ -13,6 +15,7 @@ import requests
 BASIC_URL = "https://m.stock.naver.com/api/stock/{code}/basic"
 CHART_URL = "https://api.stock.naver.com/chart/domestic/item/{code}/day"
 INDEX_CHART_URL = "https://api.stock.naver.com/chart/domestic/index/{code}/day"
+MINUTE_URL = "https://api.stock.naver.com/chart/domestic/item/{code}/minute"
 INDEX_CODES = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ"}
 _KR = re.compile(r"^([0-9A-Z]{6})\.(KS|KQ)$")
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; magam-brief)", "Accept": "application/json"}
@@ -82,6 +85,109 @@ def official_change(bars: list[tuple[date, float]], day: date) -> tuple[float, f
     if idx is None or idx == 0:
         return None
     return ordered[idx][1], ordered[idx - 1][1], ordered[idx - 1][0]
+
+
+# ── KRX 정규장 종가(v19.2) ────────────────────────────────────────────────
+# 네이버 일봉(통합 시세)의 종가는 15:30 이후 시간외 단일가·NXT 체결(~20:00)이 섞여 같은 날 값이 시각마다 바뀐다.
+# 2026-12-11 삼성전자: 일봉 179,500 ↔ KRX 15:30 종가 175,900. KRX 종가는 15:30 동시호가 체결가로, 이후 바뀌지 않는다.
+# 네이버 분봉의 15:30 봉이 그 체결가이고 야후 일봉 종가와 14/14 일치했다(PR 설명 참고).
+CLOSE_BAR = "1530"
+LATE_CLOSE_BAR = "1630"  # 수능일처럼 장이 한 시간 늦게 닫는 날의 동시호가 봉
+LATE_CLOSE_VOLUME_RATIO = 3.0
+KRX_LOOKBACK_DAYS = 14
+KRX_MAX_GAP = 0.05  # 일봉 종가와 5% 넘게 다르면(배당 조정 등) 덮어쓰지 않는다
+_KRX_CACHE: dict[tuple[str, date], dict[date, float]] = {}
+
+
+def parse_krx_closes(rows: object) -> dict[date, float]:
+    """분봉에서 날짜별 KRX 정규장 종가(동시호가 봉)를 꺼낸다.
+    보통 15:30 봉이다. 장이 늦게 닫는 날은 16:30 봉이 15:30 봉보다 거래량이 훨씬 커서(동시호가) 그 봉을 쓴다.
+    15:30 봉이 없으면 그 날은 비운다(16:30 NXT 체결을 종가로 오인하지 않는다)."""
+    if not isinstance(rows, list):
+        return {}
+    bars: dict[date, dict[str, tuple[float, float]]] = {}
+    for row in rows:
+        try:
+            stamp = str(row["localDateTime"])
+            hhmm = stamp[8:12]
+            if hhmm not in (CLOSE_BAR, LATE_CLOSE_BAR):
+                continue
+            day = datetime.strptime(stamp[:8], "%Y%m%d").date()
+            price = float(row["currentPrice"])
+            volume = float(row.get("accumulatedTradingVolume") or 0)
+        except (KeyError, ValueError, TypeError):
+            continue
+        if price > 0:
+            bars.setdefault(day, {})[hhmm] = (price, volume)
+    out: dict[date, float] = {}
+    for day, found in bars.items():
+        regular = found.get(CLOSE_BAR)
+        late = found.get(LATE_CLOSE_BAR)
+        if regular is None:
+            continue
+        if late is not None and late[1] > regular[1] * LATE_CLOSE_VOLUME_RATIO:
+            out[day] = late[0]
+        else:
+            out[day] = regular[0]
+    return out
+
+
+def fetch_krx_closes(code: str, end_inclusive: date, lookback_days: int = KRX_LOOKBACK_DAYS, timeout: int = 25) -> dict[date, float]:
+    """한국 종목의 최근 KRX 정규장 종가(날짜 → 가격). 네이버 분봉이 보관하는 최근 영업일(약 7일)만 있다.
+    같은 프로세스에서 같은 요청은 한 번만 받는다."""
+    key = (code, end_inclusive)
+    if key in _KRX_CACHE:
+        return _KRX_CACHE[key]
+    start = end_inclusive - timedelta(days=lookback_days)
+    response = requests.get(
+        MINUTE_URL.format(code=code),
+        params={"startDateTime": start.strftime("%Y%m%d") + "0900", "endDateTime": end_inclusive.strftime("%Y%m%d") + "2000"},
+        headers=HEADERS,
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    closes = parse_krx_closes(response.json())
+    if not closes:
+        raise RuntimeError("네이버 분봉에서 KRX 종가를 찾지 못했습니다.")
+    _KRX_CACHE[key] = closes
+    return closes
+
+
+def krx_applicable(bars: list[tuple[date, float]], closes: dict[date, float], target: date) -> bool:
+    """target 과 그 직전 봉이 모두 KRX 종가를 가졌는가(등락의 두 끝이 같은 기준이어야 한다)."""
+    days = sorted(day for day, _ in bars if day <= target)
+    return len(days) >= 2 and days[-1] == target and target in closes and days[-2] in closes
+
+
+def apply_krx_closes(
+    bars: list[tuple[date, float]], closes: dict[date, float], target: date | None = None
+) -> tuple[list[tuple[date, float]], list[dict]]:
+    """일봉 종가를 KRX 정규장 종가로 바꾼다. (바꾼 일봉, 달랐던 날의 목록 [{date, daily, krx}])을 돌려준다.
+    target 이 있으면 target 과 그 직전 봉이 모두 KRX 종가를 가질 때만 바꾼다(등락의 두 끝이 같은 기준이어야 해서)."""
+    ordered = sorted(bars, key=lambda item: item[0])
+    if target is not None and not krx_applicable(ordered, closes, target):
+        return ordered, []
+    out: list[tuple[date, float]] = []
+    diffs: list[dict] = []
+    for day, close in ordered:
+        krx = closes.get(day)
+        if krx is not None and abs(krx - close) > 0.5 and abs(krx - close) <= close * KRX_MAX_GAP:
+            diffs.append({"date": day.isoformat(), "daily": close, "krx": krx})
+            out.append((day, krx))
+        else:
+            out.append((day, close))
+    return out, diffs
+
+
+def apply_krx_closes_ohlc(rows: list[dict], closes: dict[date, float]) -> list[dict]:
+    """parse_ohlc 형식 행의 종가를 KRX 정규장 종가로 바꾼다(고가·저가 범위를 벗어나면 넓힌다)."""
+    out: list[dict] = []
+    for row in rows:
+        krx = closes.get(row["date"])
+        if krx is not None and abs(krx - row["close"]) > 0.5 and abs(krx - row["close"]) <= row["close"] * KRX_MAX_GAP:
+            row = {**row, "close": krx, "high": max(row["high"], krx), "low": min(row["low"], krx)}
+        out.append(row)
+    return out
 
 
 def parse_ohlc(rows: list[dict]) -> list[dict]:

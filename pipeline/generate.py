@@ -178,7 +178,7 @@ RELEASE_LABELS = {
 }
 # 한국 종목 종가를 어디서 받았는지(generate()가 채운다). 푸터와 본문 문구가 실제 출처와 어긋나지 않게 한다.
 US_TICKERS = {"^GSPC", "^IXIC", "^SOX", "^TNX"}
-PRICE_SOURCE = {"naver": False, "corrections": []}
+PRICE_SOURCE = {"naver": False, "corrections": [], "krxCloses": [], "krx": False}
 
 
 def source_text() -> str:
@@ -1073,8 +1073,9 @@ def build_snapshot(target: date, quotes: list[dict], macro: dict, releases: dict
         "hashtags": HASHTAGS,
         "disclaimer": DISCLAIMER,
         "sources": (["네이버 금융(KRX)"] if PRICE_SOURCE["naver"] else []) + ["Yahoo Finance", "FRED", "BLS"],
-        "priceBasis": ("한국 종목: 네이버 금융(KRX 체결 종가). " if PRICE_SOURCE["naver"] else "") + (("원/달러: 네이버 금융(하나은행 고시) 일별 종가. 그 외: " if (PRICE_SOURCE.get("fx") or {}).get("final", True) else "원/달러: 네이버 금융(하나은행 고시) — 고시회차가 이어지는 중이라 다음 영업일 시작 뒤 확정되는 잠정값. 그 외: ") if PRICE_SOURCE.get("fxNaver") else "그 외: " if PRICE_SOURCE["naver"] else "") + "Yahoo Finance unadjusted Close. 배당락 반영 전 시장 체결가.",
+        "priceBasis": (("한국 종목: KRX 정규장 종가(15:30 마감 체결가, 시간외·대체거래소 제외). 코스피·코스닥: 네이버 금융(KRX). " if PRICE_SOURCE.get("krx") else "한국 종목: 네이버 금융(KRX 체결 종가). ") if PRICE_SOURCE["naver"] else "") + (("원/달러: 네이버 금융(하나은행 고시) 일별 종가. 그 외: " if (PRICE_SOURCE.get("fx") or {}).get("final", True) else "원/달러: 네이버 금융(하나은행 고시) — 고시회차가 이어지는 중이라 다음 영업일 시작 뒤 확정되는 잠정값. 그 외: ") if PRICE_SOURCE.get("fxNaver") else "그 외: " if PRICE_SOURCE["naver"] else "") + "Yahoo Finance unadjusted Close. 배당락 반영 전 시장 체결가.",
         "priceCorrections": PRICE_SOURCE["corrections"],
+        "krxCloses": PRICE_SOURCE["krxCloses"],
         "fx": PRICE_SOURCE.get("fx"),
         "images": images,
         "quotes": public_quotes,
@@ -1084,6 +1085,25 @@ def build_snapshot(target: date, quotes: list[dict], macro: dict, releases: dict
         "quoteOrder": [item["id"] for item in ASSETS],
         "_by_id": by_id,
     }
+
+
+def use_krx_close(spec: dict, code: str, bars: list[tuple[date, float]], anchor: date, target: date) -> tuple[list[tuple[date, float]], bool]:
+    """한국 종목 일봉(통합 시세) 종가는 15:30 이후 시간외·NXT 체결이 섞여 시각마다 바뀐다(v18 라이브 QA: 같은 날 172,900/172,800/172,700).
+    그래서 종목은 KRX 정규장 종가(15:30 분봉)로 바꾼다. 기술적 분석 카드도 같은 값을 쓴다(technical.apply_krx_closes).
+    기준일과 직전 봉이 모두 분봉 보관 범위(최근 약 7영업일)에 있을 때만 바꾼다. 못 받으면 일봉 값 그대로이고 False 를 돌려준다."""
+    try:
+        krx_closes = naver_prices.fetch_krx_closes(code, anchor)
+        applicable = naver_prices.krx_applicable(bars, krx_closes, target)
+        bars, diffs = naver_prices.apply_krx_closes(bars, krx_closes, target)
+    except Exception as exc:  # noqa: BLE001 - 분봉을 못 받으면 일봉 종가를 그대로 쓴다
+        log(f"{spec['name']} KRX 정규장 종가(분봉)를 받지 못해 일봉 종가를 씁니다: {exc}")
+        return bars, False
+    for diff in diffs:
+        log(f"{spec['name']} {diff['date']} 종가: 네이버 일봉 {diff['daily']:,.0f} → KRX 정규장 {diff['krx']:,.0f} 채택")
+        PRICE_SOURCE["krxCloses"].append({"id": spec["id"], **diff})
+    if not applicable:
+        log(f"{spec['name']} 기준일·직전 봉의 KRX 정규장 종가가 분봉 범위에 없어 일봉 종가를 씁니다.")
+    return bars, applicable
 
 
 def generate(date_str: str | None, out_root: Path) -> dict:
@@ -1118,9 +1138,12 @@ def generate(date_str: str | None, out_root: Path) -> dict:
     quotes = []
     PRICE_SOURCE["naver"] = False
     PRICE_SOURCE["corrections"] = []
+    PRICE_SOURCE["krxCloses"] = []
+    PRICE_SOURCE["krx"] = False
     PRICE_SOURCE["fxNaver"] = False
     PRICE_SOURCE["fx"] = None
     naver_ok: list[bool] = []
+    krx_ok: list[bool] = []
     for spec in ASSETS:
         bars = extract_bars(frame, spec["ticker"])
         index_code = naver_prices.naver_index_code(spec["ticker"])
@@ -1155,14 +1178,17 @@ def generate(date_str: str | None, out_root: Path) -> dict:
                 naver_bars = naver_prices.fetch_naver_bars(code, start, anchor, index=bool(index_code))
                 bars, diffs = naver_prices.prefer_naver(bars, naver_bars)
                 naver_ok.append(True)
+                if not index_code:
+                    bars, krx_applied = use_krx_close(spec, code, bars, anchor, target)
+                    krx_ok.append(krx_applied)
                 # 한 달 치가 모두 다를 수 있어 로그·data.json 에는 기준일 직전 일주일만 남긴다(나머지는 개수만)
                 recent_from = (target - timedelta(days=7)).isoformat()
                 recent = [diff for diff in diffs if diff["date"] >= recent_from]
                 for diff in recent:
-                    log(f"{spec['name']} {diff['date']} 종가 불일치: Yahoo {diff['yahoo']:,.0f} → 네이버(KRX) {diff['naver']:,.0f} 채택")
+                    log(f"{spec['name']} {diff['date']} 종가 불일치: Yahoo {diff['yahoo']:,.0f} → 네이버 일봉 {diff['naver']:,.0f} 채택")
                     PRICE_SOURCE["corrections"].append({"id": spec["id"], **diff})
                 if len(diffs) > len(recent):
-                    log(f"{spec['name']} 그 이전 {len(diffs) - len(recent)}일도 Yahoo와 달라 네이버(KRX) 값으로 바꿨습니다.")
+                    log(f"{spec['name']} 그 이전 {len(diffs) - len(recent)}일도 Yahoo와 달라 네이버 일봉 값으로 바꿨습니다.")
             except Exception as exc:  # noqa: BLE001 - 네이버가 막히면 Yahoo 값으로 계속한다
                 naver_ok.append(False)
                 log(f"{spec['name']} 네이버 시세를 받지 못해 Yahoo 값을 씁니다: {exc}")
@@ -1173,6 +1199,7 @@ def generate(date_str: str | None, out_root: Path) -> dict:
         current, previous, history = bars_asof(bars, target)
         quotes.append(present_quote(spec, current, previous, history))
     PRICE_SOURCE["naver"] = bool(naver_ok) and all(naver_ok)
+    PRICE_SOURCE["krx"] = bool(krx_ok) and all(krx_ok)
     by_id = {quote["id"]: quote for quote in quotes}
     log("FRED와 BLS 일정을 가져옵니다.")
     macro = fetch_macro(target)

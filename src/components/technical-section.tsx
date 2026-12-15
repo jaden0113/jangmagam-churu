@@ -46,7 +46,7 @@ function TickerCard({ ticker }: { ticker: TechnicalTicker }) {
       <p className="mt-1 text-lg font-semibold tabular-nums">{ticker.closeText}</p>
       <ul className="mt-2 flex flex-wrap gap-1.5">
         <li className="whitespace-nowrap rounded-full border border-border px-2 py-1 text-xs tabular-nums">RSI {ticker.rsiText}</li>
-        <li className="whitespace-nowrap rounded-full border border-border px-2 py-1 text-xs tabular-nums">MACD {ticker.macd?.histogramText}</li>
+        <li className="whitespace-nowrap rounded-full border border-border px-2 py-1 text-xs tabular-nums">MACD 히스토그램 {ticker.macd?.histogramText}</li>
         <li className="whitespace-nowrap rounded-full border border-border px-2 py-1 text-xs tabular-nums">%b {ticker.bollinger?.pctBText}</li>
         {ticker.volume ? <li className="whitespace-nowrap rounded-full border border-border px-2 py-1 text-xs tabular-nums">거래량 {ticker.volume.ratioText}</li> : null}
       </ul>

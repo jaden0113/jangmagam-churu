@@ -918,3 +918,19 @@ console.log("v19.1 us close fallback / retries / session route ok");
   assert.ok(masked.includes("[REDACTED]"));
 }
 console.log("v19.1 qa intraday note / url redaction ok");
+
+// v19.2 QA 수정: MACD 칩 라벨, 홈 마지막 타일(홀수 개) 가로 배치로 360px 홈 높이 줄이기
+{
+  const { readFileSync } = await import("node:fs");
+  const ta = readFileSync(new URL("../src/components/technical-section.tsx", import.meta.url), "utf8");
+  assert.ok(ta.includes("MACD 히스토그램 {ticker.macd?.histogramText}"), "칩 값은 히스토그램이라 라벨에 그대로 적는다");
+  assert.ok(!/>MACD \{ticker\.macd/.test(ta), "'MACD +226.8' 처럼 선 값으로 읽히는 라벨을 쓰지 않는다");
+  const home = readFileSync(new URL("../src/components/home-dashboard.tsx", import.meta.url), "utf8");
+  assert.ok(home.includes("tiles.length % 2 === 1 && index === tiles.length - 1"), "타일이 홀수 개면 마지막 하나가 두 칸을 가로로 쓴다");
+  assert.ok(home.includes("data-wide-tile") && home.includes("col-span-2"));
+  // 홀수 개 규칙: 9개(미 10년물이 마지막)면 마지막만, 짝수 개면 아무도 넓히지 않는다
+  const wideIndex = (count: number) => Array.from({ length: count }, (_, index) => count % 2 === 1 && index === count - 1).findIndex(Boolean);
+  assert.equal(wideIndex(9), 8);
+  assert.equal(wideIndex(8), -1);
+}
+console.log("v19.2 qa macd label / home wide tile ok");
