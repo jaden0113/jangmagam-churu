@@ -83,3 +83,69 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Token-saving workflow
+
+Keep replies short. Prefer the tables in `docs/spec.md` and `docs/progress.md` over re-reading the whole tree.
+
+### Stack and layout
+
+| Layer | What |
+| --- | --- |
+| Web | Next.js 16 App Router, React 19, TypeScript, Tailwind 4, ESLint 9 |
+| Pipeline | Python 3.11+ in `pipeline/` (charts need a Korean font) |
+| Runtime | Node 22, Docker standalone, persistent `DATA_DIR` (default `./data`, not in git) |
+| Dev | `npm run dev` → `http://127.0.0.1:3847` |
+
+| Path | Role |
+| --- | --- |
+| `src/app/(public)/` | Home `/`, archive, `/brief/[date]` |
+| `src/app/(frames)/` | `/past`, `/now`, `/future` |
+| `src/app/(us)/` | `/us` US sector tab |
+| `src/app/(me)/` | Holdings, watchlist, journal, signals, settings |
+| `src/app/admin/` | Admin login and brief tools |
+| `src/app/api/` | now, fx, insights, macro, cron, me/*, push, admin |
+| `src/lib/` | Market, FX, briefs, scheduler, portfolio, push |
+| `src/components/` | UI for frames, me, admin, US |
+| `pipeline/` | Daily brief, FX, insights, BOK, US sectors, unittests |
+| `scripts/test-market.ts` | Node indicator/strategy tests |
+| `public/sw.js` | PWA cache `VERSION` |
+| `docs/` | Spec, progress, regenerate procedure |
+| `docker/` | Image entrypoint and seed brief |
+
+### Minimal-change rules
+
+- Change only the files the task names. Do not refactor, rename, or reformat unrelated code.
+- Reuse existing helpers (`src/lib/format.ts`, FX formatters, pipeline modules). Do not add a second implementation of the same rule.
+- Keep Korean UI copy. Keep the core data rules above.
+- Do not commit `.env`, `.env.*` (except `.env.example`), `data/`, holdings, push subscriptions, or secrets.
+- If `docs/spec.md` or `docs/progress.md` is enough to locate the code, do not scan unrelated folders.
+
+### Output limits
+
+- Final reply: **3-line summary + code/diff only**. No extra recap, no file-by-file narration.
+- Intermediate notes: one or two sentences. Do not paste whole files.
+- Cite only the lines you changed.
+
+### Verification commands
+
+Run from the repo root. Use the same commands in CI (`.github/workflows/ci.yml`).
+
+Install JS and pipeline packages first (`npm ci`, `.venv/bin/pip install -r pipeline/requirements.txt`). `npm run test:pipeline` uses `python3` on `PATH`, so activate `.venv` or put `.venv/bin` first.
+
+```bash
+npm run lint
+npx tsc --noEmit
+npm run test:pipeline
+npm run test:market
+npm run build
+```
+
+Optional quieter local variants (same checks):
+
+```bash
+npx eslint --quiet
+npx tsc --noEmit --pretty false
+.venv/bin/python -m unittest discover -s pipeline -p 'test_*.py' -q
+```
+
