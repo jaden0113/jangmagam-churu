@@ -29,7 +29,7 @@
 | T1 | chore | Land CI on `main` (lint, `tsc`, pipeline tests, market tests, build) |
 | T2 | chore | Keep `AGENTS.md` / `docs/spec.md` / `docs/progress.md` in sync when routes or commands change |
 | T3 | improve | Extend `pipeline/market_holidays.json` past 2027 before that calendar ends |
-| T4 | improve | Standing mobile check: no overflow at 360px / 412px on `/now`, `/past`, `/future`, brief, BOK |
+| T4 | improve | 360/412 overflow audit done: snapshot 3-up cards stack below 380px; wide tables scroll inside cards |
 | T5 | improve | Bump `public/sw.js` `VERSION` whenever shipped shell pages or static assets change |
 | T6 | bugfix | If brief tiles, TA last bar, and insights disagree on a KR close, regenerate from the Naver daily-bar snapshot (see `docs/regenerate-briefs.md`) |
 | T7 | bugfix | If a US session JSON is missing after 07:00 KST retries, backfill that NY date only; do not invent closes |

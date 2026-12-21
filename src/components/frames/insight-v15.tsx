@@ -214,6 +214,7 @@ export function WeeklyPanel({ d }: { d: InsightsData }) {
     >
       {sp ? (
         <>
+          <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
               <tr className="text-muted-foreground">
@@ -245,6 +246,7 @@ export function WeeklyPanel({ d }: { d: InsightsData }) {
               ))}
             </tbody>
           </table>
+          </div>
           <p className="text-[10.5px] leading-4 text-muted-foreground">
             각 주의 마지막 거래일 종가와 그날의 200일 이동평균(일봉 200개)이에요. 미국 마감된 일봉만 쓰고, 이번 주는 금요일 마감 전까지 &lsquo;진행 중&rsquo;이에요. 마감된 최근 {sp.doneWeeks}주 중 {sp.aboveWeeks}주가 200일선 위.
           </p>
@@ -255,6 +257,7 @@ export function WeeklyPanel({ d }: { d: InsightsData }) {
       {se ? (
         <div className="rounded-xl bg-muted/50 px-3 py-2.5">
           <p className="font-semibold">반도체 주간 동조화 · SOX vs {codes.map((c) => se.stats[c].name).join("·")}</p>
+          <div className="overflow-x-auto">
           <table className="mt-1 w-full text-xs">
             <thead>
               <tr className="text-muted-foreground">
@@ -284,6 +287,7 @@ export function WeeklyPanel({ d }: { d: InsightsData }) {
               ))}
             </tbody>
           </table>
+          </div>
           <p className="mt-1.5 text-xs leading-5 text-foreground/85">
             {codes
               .map((c) => {

@@ -147,7 +147,7 @@ function EventCard({ data, ev, open }: { data: FutureData; ev: FutureEvent; open
                         {g.events}회{g.events < 20 ? " · 참고용(n<20)" : ""}
                       </span>
                     </summary>
-                    <div className="px-3 pb-3">
+                    <div className="overflow-x-auto px-3 pb-3">
                       <StatTable data={data} ids={[...GROUP_ASSETS, ...sectors.map((s) => `sector:${s}`)]} stats={g.stats} />
                     </div>
                   </details>
@@ -319,6 +319,7 @@ function FedBlock({ data }: { data: FutureData }) {
       {p ? (
         <div className="rounded-2xl border border-border bg-card px-4 py-4">
           <p className="text-[0.9375rem] font-bold">위원 전망 중앙값 <span className="text-xs font-normal text-muted-foreground">({p.meeting.replaceAll("-", ".")} 경제전망)</span></p>
+          <div className="overflow-x-auto">
           <table className="mt-2 w-full text-[0.8125rem]">
             <thead>
               <tr className="text-left text-[11px] text-muted-foreground">
@@ -345,6 +346,7 @@ function FedBlock({ data }: { data: FutureData }) {
               ))}
             </tbody>
           </table>
+          </div>
           {fedNow !== null && mid !== null ? (
             <p className="mt-2 text-[0.8125rem] leading-6">
               올해 말 중앙값 <strong>{fedNow.toFixed(1)}%</strong>는 현재 범위 중간(<strong>{mid.toFixed(2)}%</strong>)보다 <strong>{fedNow > mid + 0.1 ? "높아요" : fedNow < mid - 0.1 ? "낮아요" : "비슷해요"}</strong>

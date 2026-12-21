@@ -61,9 +61,9 @@ export function SnapshotCards({ quotes, fxProvisional = false }: { quotes: Quote
       </div>
       <div>
         <p className="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">미국 · 환율 · 금리</p>
-        <div className="grid grid-cols-6 gap-2">
+        <div className="grid grid-cols-2 gap-2 min-[380px]:grid-cols-6">
           {rest.map((q, i) => (
-            <div key={q.id} className={rest.length % 3 === 2 && i >= rest.length - 2 ? "col-span-3" : "col-span-2"}>
+            <div key={q.id} className={rest.length % 3 === 2 && i >= rest.length - 2 ? "min-[380px]:col-span-3" : "min-[380px]:col-span-2"}>
               <Card quote={q} provisional={fxProvisional} />
             </div>
           ))}
