@@ -68,6 +68,7 @@ function Num({ m, value, signed = false }: { m: MacroMetric; value: number | nul
 function MetricTable({ e, now }: { e: MacroEvent; now: number }) {
   const released = liveStatus(e, now) !== "upcoming";
   return (
+    <div className="overflow-x-auto">
     <table className="mt-2 w-full text-[0.8125rem]">
       <thead>
         <tr className="text-left text-[10.5px] text-muted-foreground">
@@ -112,6 +113,7 @@ function MetricTable({ e, now }: { e: MacroEvent; now: number }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 
@@ -136,6 +138,7 @@ function Reaction({ e }: { e: MacroEvent }) {
   return (
     <div className="mt-3 rounded-xl bg-muted/50 px-3 py-2.5">
       <p className="text-[11px] font-medium text-muted-foreground">시장 반응</p>
+      <div className="overflow-x-auto">
       <table className="mt-1 w-full text-[0.8125rem]">
         <thead>
           <tr className="text-left text-[10.5px] text-muted-foreground">
@@ -157,6 +160,7 @@ function Reaction({ e }: { e: MacroEvent }) {
           ))}
         </tbody>
       </table>
+      </div>
       <p className="mt-1.5 text-[10.5px] leading-4 text-muted-foreground">{e.reaction.basis}. 금리는 bp(0.01%p) 변화, 값이 없는 칸은 해당 출처에서 받지 못한 것입니다.</p>
     </div>
   );

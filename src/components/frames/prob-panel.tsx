@@ -68,7 +68,7 @@ export function ProbPanel({ rows }: { rows: VolRow[] }) {
             <li key={row.id} className="rounded-2xl border border-border bg-card">
               <button type="button" onClick={() => setOpen(isOpen ? null : row.id)} aria-expanded={isOpen} className="block w-full px-4 py-3 text-left">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="truncate text-[1.0625rem] font-bold">{row.name}</span>
+                  <span className="min-w-0 truncate text-[1.0625rem] font-bold">{row.name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{KIND_LABEL[row.kind]} · 일변동성 {row.sigmaDailyPct}%</span>
                 </div>
                 <div className="mt-1.5 grid grid-cols-3 gap-2 text-center">

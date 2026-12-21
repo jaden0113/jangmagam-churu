@@ -223,7 +223,7 @@ function AlertsBlock({ alerts, highCount, personal }: { alerts: Alert[]; highCou
             >
               <div className="flex items-center gap-2">
                 <Pill tone={a.level === "high" ? "up" : "muted"}>{a.kind}</Pill>
-                <span className="truncate text-[0.9375rem] font-semibold">{a.name}</span>
+                <span className="min-w-0 truncate text-[0.9375rem] font-semibold">{a.name}</span>
               </div>
               <p className="mt-1 text-[0.8125rem] leading-5 text-foreground/85">{a.text}</p>
             </li>
