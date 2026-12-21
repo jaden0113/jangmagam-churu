@@ -19,7 +19,6 @@ export function moodFromKospi(changePct: number): Mood {
 export const SPARK_DAYS = 20;
 
 export const HOME_TILES = [
-  { id: "KS11", label: "코스피", section: "kospi" },
   { id: "KQ11", label: "코스닥", section: "kospi" },
   { id: "005930", label: "삼성전자", section: "samsung" },
   { id: "000660", label: "SK하이닉스", section: "samsung" },
@@ -54,6 +53,18 @@ export function firstInsightSentence(body: string): string | null {
   const sentence = text.match(/^(.+?(?:(?<!\d)\.(?!\d)|[。!?]))(?:\s|$)/);
   if (sentence?.[1]) return sentence[1].trim();
   return text.length > 180 ? `${text.slice(0, 180).trim()}…` : text;
+}
+
+/** 홈 핵심 요약의 미국·환율·금리 한 줄을 미국 / 환율·금리 두 줄로 나눈다. 구분자는 · 로 맞춘다. */
+export function splitSummaryUsFx(markdown: string): string {
+  return markdown.replace(/^- .+$/gm, (line) => {
+    if (!/원\/달러/.test(line) || !/(미국|S&P)/.test(line)) return line;
+    const splitAt = line.search(/\s+·\s+\*\*원\/달러/);
+    if (splitAt < 0) return line;
+    const left = line.slice(0, splitAt).replace(/,\s+/g, " · ");
+    const right = line.slice(splitAt).replace(/^\s+·\s+/, "");
+    return `${left}\n- 환율·금리 ${right}`;
+  });
 }
 
 const SECTION_IDS: [RegExp, string, string][] = [
@@ -106,7 +117,7 @@ export function splitBrief(body: string, fxProvisional: boolean): { blocks: Home
       if (!heading && !piece.replace(/^#\s+.+\n*/, "").trim()) continue;
       const meta = sectionOf(heading, blocks.length);
       const markdown = meta.collapsible && heading ? piece.replace(/^##\s+.+\n?/, "") : piece;
-      const html = renderMarkdown(markdown, false, true);
+      const html = renderMarkdown(meta.id === "summary" ? splitSummaryUsFx(markdown) : markdown, false, true);
       if (!html.trim() && meta.id !== "summary") continue;
       blocks.push({ ...meta, html, images: [] });
     }

@@ -21,7 +21,7 @@ export function ThemeToggle() {
       type="button"
       variant="outline"
       size="sm"
-      className="h-9 px-3"
+      className="h-11 min-h-[44px] min-w-[44px] px-3"
       onClick={() => setTheme(dark ? "light" : "dark")}
       aria-label={dark ? "밝은 화면으로 전환" : "어두운 화면으로 전환"}
     >

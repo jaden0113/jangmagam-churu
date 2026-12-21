@@ -53,7 +53,7 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
       <section className="rounded-2xl border border-border bg-card px-4 py-4" aria-label="오늘의 분위기">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[13px] text-muted-foreground">
               {brief.data.date.replaceAll("-", ".")} {brief.data.weekday}
             </p>
             <h1 className="mt-1 font-serif text-[2.35rem] font-bold leading-none tracking-tight">{MOOD_LABEL[model.mood]}</h1>
@@ -64,7 +64,7 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
         {model.kospi ? (
           <div className="mt-4 flex items-end justify-between gap-3 border-t border-border pt-3">
             <div className="min-w-0">
-              <p className="text-xs text-muted-foreground">코스피</p>
+              <p className="text-[13px] text-muted-foreground">코스피</p>
               <p className="mt-0.5 font-serif text-[1.85rem] font-bold leading-none tabular-nums tracking-tight">{model.kospi.closeText}</p>
             </div>
             <p className={`shrink-0 text-lg font-semibold tabular-nums ${tone(model.kospi.changePct)}`}>
@@ -86,7 +86,7 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
         ) : null}
       </section>
 
-      <div className="mt-3 grid grid-cols-2 gap-2">
+      <div className="mt-3 grid grid-cols-2 gap-2.5">
         {tiles.map(({ tile, quote }, index) => {
           const direction = signOf(quote);
           const spark = sparkCloses(brief.data.series[quote.id]);
@@ -100,7 +100,7 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
                 className="col-span-2 flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-3 py-2.5 active:bg-muted"
               >
                 <div className="min-w-0">
-                  <p className="text-[0.8125rem] text-muted-foreground">{tile.label}</p>
+                  <p className="text-sm text-muted-foreground">{tile.label}</p>
                   <p className="mt-0.5 whitespace-nowrap text-[1.05rem] font-semibold tabular-nums tracking-tight">{quote.closeText}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
@@ -119,9 +119,11 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
               href={`#${tile.section}`}
               className="rounded-2xl border border-border bg-card px-3 py-2.5 active:bg-muted"
             >
-              <p className="text-[0.8125rem] text-muted-foreground">
+              <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
                 {tile.label}
-                {fxProvisional && quote.id === "KRW" ? <span className="ml-1 font-semibold text-gold">잠정</span> : null}
+                {fxProvisional && quote.id === "KRW" ? (
+                  <span className="rounded-full border border-gold/50 px-1.5 py-0.5 text-[13px] font-semibold leading-none text-gold">잠정</span>
+                ) : null}
               </p>
               <p className="mt-0.5 whitespace-nowrap text-[1.05rem] font-semibold tabular-nums tracking-tight">{quote.closeText}</p>
               <p className={`text-sm font-semibold tabular-nums ${tone(direction)}`}>
@@ -168,7 +170,7 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
             );
           }
           return (
-            <HashSection key={block.id} id={block.id} title={block.title}>
+            <HashSection key={block.id} id={block.id} title={block.title} defaultOpen={block.id === "insight"} accent={block.id === "insight"}>
               {body}
             </HashSection>
           );
@@ -178,8 +180,15 @@ export function HomeDashboard({ brief, newerDates = [] }: { brief: Brief; newerD
       {model.footHtml ? <div className="brief-prose brief-foot" dangerouslySetInnerHTML={{ __html: model.footHtml }} /> : null}
       <OriginalCharts brief={brief} />
       <p className="mt-8 text-sm leading-6 text-muted-foreground">
-        다른 날은 <Link href="/archive" className="text-gold underline-offset-2 hover:underline">지난 마감</Link>에서 봅니다.
-        이 글의 주소는 <Link href={`/brief/${brief.date}`} className="text-gold underline-offset-2 hover:underline">/brief/{brief.date}</Link>입니다.
+        다른 날은{" "}
+        <Link href="/archive" className="inline-flex min-h-[44px] items-center text-gold underline-offset-2 hover:underline">
+          지난 마감
+        </Link>
+        에서 봅니다. 이 글의 주소는{" "}
+        <Link href={`/brief/${brief.date}`} className="inline-flex min-h-[44px] items-center text-gold underline-offset-2 hover:underline">
+          /brief/{brief.date}
+        </Link>
+        입니다.
       </p>
     </article>
   );

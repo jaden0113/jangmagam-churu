@@ -552,7 +552,7 @@ import { annotateFxProvisional, briefFxProvisional } from "../src/lib/fx-brief.t
 console.log("v16.1 fx-brief ok");
 
 // ── v17: 홈 분위기 · 츄르 한마디 ──
-import { firstInsightSentence, moodFromKospi, sparkCloses, splitBrief, KOSPI_MOOD_THRESHOLD } from "../src/lib/home-brief.ts";
+import { firstInsightSentence, moodFromKospi, sparkCloses, splitBrief, splitSummaryUsFx, KOSPI_MOOD_THRESHOLD } from "../src/lib/home-brief.ts";
 {
   assert.equal(KOSPI_MOOD_THRESHOLD, 0.5);
   assert.equal(moodFromKospi(0.5), "clear");
@@ -571,6 +571,16 @@ import { firstInsightSentence, moodFromKospi, sparkCloses, splitBrief, KOSPI_MOO
   assert.equal(firstInsightSentence("## 그래서 무엇이 중요한가\n\n"), null);
   assert.deepEqual(sparkCloses([{ date: "a", close: 1 }, { date: "b", close: 2 }, { date: "c", close: 3 }], 2), [2, 3]);
   assert.deepEqual(sparkCloses(undefined), []);
+  const summaryLine =
+    "- 미국 **S&P 500** ▲1.60%, **나스닥** ▲2.31%, **SOX** ▲4.69% · **원/달러 1,343.53원** (원화 약세) · **미 10년물 4.936%** ▲8.8bp";
+  assert.equal(
+    splitSummaryUsFx(summaryLine),
+    "- 미국 **S&P 500** ▲1.60% · **나스닥** ▲2.31% · **SOX** ▲4.69%\n- 환율·금리 **원/달러 1,343.53원** (원화 약세) · **미 10년물 4.936%** ▲8.8bp",
+  );
+  const splitHome = splitBrief(`## 핵심 요약\n\n${summaryLine}\n`, false);
+  const summaryHtml = splitHome.blocks.find((b) => b.id === "summary")?.html ?? "";
+  assert.ok(summaryHtml.includes("환율·금리"));
+  assert.ok(!summaryHtml.includes("▲1.60%,"));
 }
 console.log("v17 home ok");
 
