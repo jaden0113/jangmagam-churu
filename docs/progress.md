@@ -33,6 +33,11 @@
 | T5 | improve | Bump `public/sw.js` `VERSION` whenever shipped shell pages or static assets change |
 | T6 | bugfix | If brief tiles, TA last bar, and insights disagree on a KR close, regenerate from the Naver daily-bar snapshot (see `docs/regenerate-briefs.md`) |
 | T7 | bugfix | If a US session JSON is missing after 07:00 KST retries, backfill that NY date only; do not invent closes |
-| T8 | improve | Home layout: drop the duplicate KOSPI tile for a 2×4 grid; `gap-2.5`; date/secondary labels ≥13px; tile labels 14px; `원/달러` + `잠정` pill with `gap-1.5` |
-| T9 | improve | Touch targets: `밝게` toggle ≥44×44; footer links ≥44px; hash tiles (`#kospi`/`#samsung`/`#us`) open the matching `<details>` |
-| T10 | improve | Summary hierarchy: split the US / `환율·금리` bullets with `·` separators; `그래서 무엇이 중요한가` open by default with an accent border |
+| T8 | improve | [x] 완료 — Home layout: drop the duplicate KOSPI tile for a 2×4 grid; `gap-2.5`; date/secondary labels ≥13px; tile labels 14px; `원/달러` + `잠정` pill with `gap-1.5` |
+| T9 | improve | [x] 완료 — Touch targets: `밝게` toggle ≥44×44; footer links ≥44px; hash tiles (`#kospi`/`#samsung`/`#us`) open the matching `<details>` |
+| T10 | improve | [x] 완료 — Summary hierarchy: split the US / `환율·금리` bullets with `·` separators; `그래서 무엇이 중요한가` open by default with an accent border |
+
+## Notes
+
+- `잠정` badge spacing could not be visually verified on finalized data; check it on the next provisional (`잠정`) exposure.
+- Future improvement (reference only, no code change): top nav `지난 마감` is 36px tall.
