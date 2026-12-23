@@ -1,3 +1,55 @@
+# AGENTS.md — 멀티 에이전트 협업 및 작업 규칙
+
+## 1. 단일 진실 공급원 (Single Source of Truth)
+- 모든 기준 문서는 GitHub 저장소에 둔다: `AGENTS.md`(작업·권한 규칙), `spec.md`(설계 사양), `progress.md`(진행 현황).
+- 채팅 기록을 기억장치로 쓰지 않는다. 확정된 결정·상태 변경은 해당 문서(또는 PR)에 반영한다.
+- 저장소 내 실제 파일 구조가 `docs/spec.md`, `docs/progress.md`인 경우 해당 경로를 따른다.
+
+## 2. AI 에이전트 역할 분담
+
+| 에이전트 | 핵심 역할 | 주요 담당 작업 | 투입 · 효율 원칙 |
+| --- | --- | --- | --- |
+| **제미나이 (Gemini)** | 총괄 설계 · UX 기획 · 문서 관리 | 전체 구조·아키텍처 설계, UX 흐름·화면 기획·카피, 문서 관리, 복잡한 비교·분석 | 추론이 필요한 복잡한 판단에 집중 (반복 작업 제외) |
+| **그록 / 그록봇** | 구현 · DevOps / 자동화 | 코드·UI 구현(반응형·레이아웃·터치 타깃), 디버깅, PR·CI 검증, GitHub 자동화 | `AGENTS.md` 규칙 기반 작업, 변경 파일·`diff`·에러 로그 중심 처리 |
+| **뮤즈 (Muse)** | 외부 리서치 · QA | 외부 정보·UI 레퍼런스 조사, 기능·디자인/접근성 QA 점검 | 일상 리서치·QA 전담으로 상위 모델 추론 토큰 절감 |
+| **피클 (Pickle)** | 한국 로컬 실행 · 실사용 테스트 | 한국 로컬 서비스 실제 조작, 실사용 체감 UX 테스트 | 일상·로컬 검증 전담, 정제된 결과만 공유 |
+
+### UX · 디자인 세부 분담
+
+| 세부 영역 | 담당 | 범위 |
+| --- | --- | --- |
+| **UX 흐름 · 화면 기획 · 카피** | **제미나이** | 화면 구조, 인터랙션 규칙, 문구 작성 (`spec.md` 설계 연장선) |
+| **UI 코드 구현 · 반응형/레이아웃** | **그록봇** | CSS·컴포넌트 수정, 터치 타깃·뷰포트 대응, PR 반영 |
+| **레퍼런스 리서치 · 디자인/접근성 QA** | **뮤즈** | 경쟁 서비스·UI 레퍼런스 조사, 명도 대비·문구 검수 |
+| **실사용 체감 UX 테스트** | **피클** | 한국 모바일 환경 실제 조작 및 불편 지점 점검 |
+| **시각 에셋 제작 · 최종 톤앤매너 결정** | **별도 디자인 툴/에이전트 · 사용자** | 썸네일·아이콘·일러스트 제작, 브랜드·서비스 톤앤매너 최종 확정 |
+
+- **시각 에셋 · 최종 결정 원칙:** 썸네일·아이콘·일러스트 등 시각 에셋 제작과 최종 톤앤매너 결정은 위 4개 에이전트의 기본 역할에서 분리해 별도 디자인 툴/에이전트 또는 사용자(프로젝트 소유자)가 담당한다. 에이전트는 확정된 에셋이나 톤앤매너를 임의로 교체·확정하지 않고, 변경이 필요할 때만 시안·대안을 제안해 승인 후 반영한다.
+
+## 3. 결정론적 자동화 분리
+- 린트, 타입 체크, 단위 테스트, 빌드, 패키징 등 결과가 결정론적인 반복 작업은 AI 추론 대신 **GitHub Actions(CI)**로 실행한다.
+- 에이전트는 CI 로그와 실패 원인만 확인해 최소 범위로 수정한다.
+
+## 4. 핸드오프 · 컨텍스트 초기화 원칙
+- **전체 대화 전달 금지:** 다른 에이전트나 새 세션으로 작업을 넘길 때 전체 채팅 내역을 복사해 넘기지 않는다.
+- **정제된 데이터만 전달:** 스펙의 해당 섹션, 변경 파일과 `diff`, 에러 로그 핵심 구간, 마크다운 패치 등 작업에 꼭 필요한 정보만 전달한다.
+- **단계별 세션 초기화:** 기획·설계 → 구현/PR → QA/실사용 테스트 단계가 바뀔 때마다 컨텍스트를 초기화하고 GitHub 문서를 기준으로 재시작한다.
+
+### 핸드오프 전달 양식
+- 대상 저장소 / 기준 브랜치:
+- 작업 범위 (관련 `spec.md` 섹션 또는 태스크 번호):
+- 참고·변경 파일 경로:
+- 검증 결과 / 에러 로그 핵심 (해당 시):
+- 기대 출력 형식 (예: PR 링크·수정 요약 3줄 이내):
+
+## 5. 토큰 절약 · 작업 금지 규칙
+- **불필요한 탐색 금지:** 작업 대상 파일·경로가 명시돼 있으면 저장소 전체를 훑지 않는다.
+- **장황한 설명 금지:** 인사말, 배경 재설명, 중복 요약 없이 결과·핵심 근거·링크만 간결하게 출력한다.
+- **최소 변경 원칙:** 요청받은 범위 외의 리팩토링, 스타일 변경, 문서 수정을 임의로 하지 않는다.
+- **보안 준수:** 환경변수·API 키·토큰 등의 실제 값을 로그, PR, 응답에 절대 출력하지 않는다.
+
+## Repo-specific notes
+
 # Agent notes — 장마감 츄르 (jangmagam-churu)
 
 This file is for coding agents working from the public repo alone. Do not put secrets, live URLs, passwords, or tokens here. Runtime data (`data/`, holdings, push subscriptions) is not in this repository.
@@ -115,7 +167,6 @@ Keep replies short. Prefer the tables in `docs/spec.md` and `docs/progress.md` o
 
 ### Minimal-change rules
 
-- Change only the files the task names. Do not refactor, rename, or reformat unrelated code.
 - Reuse existing helpers (`src/lib/format.ts`, FX formatters, pipeline modules). Do not add a second implementation of the same rule.
 - Keep Korean UI copy. Keep the core data rules above.
 - Do not commit `.env`, `.env.*` (except `.env.example`), `data/`, holdings, push subscriptions, or secrets.
