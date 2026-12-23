@@ -10,6 +10,7 @@ const LINKS = [
 ];
 
 const linkClass = "shrink-0 whitespace-nowrap rounded-md px-2.5 py-2 text-sm text-muted-foreground hover:text-foreground";
+const mobileLinkClass = `${linkClass} inline-flex min-h-11 min-w-11 items-center justify-center`;
 
 // 360px 폭에서도 깨지지 않게: 좁은 화면은 '로고 + 테마 토글' 한 줄, 그 아래 메뉴 한 줄(가로 스크롤), 넓은 화면은 한 줄.
 export function SiteHeader() {
@@ -33,7 +34,7 @@ export function SiteHeader() {
       </div>
       <nav aria-label="상단 메뉴(모바일)" className="mx-auto flex max-w-3xl gap-1 overflow-x-auto px-3 pb-1.5 sm:hidden">
         {LINKS.map((link) => (
-          <Link key={link.href} href={link.href} className={`${linkClass} min-h-10 content-center`}>
+          <Link key={link.href} href={link.href} className={mobileLinkClass}>
             {link.label}
           </Link>
         ))}

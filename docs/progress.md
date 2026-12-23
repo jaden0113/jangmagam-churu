@@ -15,7 +15,7 @@
 | Signal accuracy | shipped | `/me/signals` |
 | Web Push | shipped | VAPID via env; not in repo |
 | Admin | shipped | generate / edit / copy |
-| PWA | shipped | `public/sw.js` `VERSION` v19 |
+| PWA | shipped | `public/sw.js` `VERSION` v21 |
 | Docker | shipped | standalone + seed brief |
 | Pipeline tests | shipped | `npm run test:pipeline` |
 | Market tests | shipped | `npm run test:market` |
@@ -36,8 +36,9 @@
 | T8 | improve | [x] 완료 — Home layout: drop the duplicate KOSPI tile for a 2×4 grid; `gap-2.5`; date/secondary labels ≥13px; tile labels 14px; `원/달러` + `잠정` pill with `gap-1.5` |
 | T9 | improve | [x] 완료 — Touch targets: `밝게` toggle ≥44×44; footer links ≥44px; hash tiles (`#kospi`/`#samsung`/`#us`) open the matching `<details>` |
 | T10 | improve | [x] 완료 — Summary hierarchy: split the US / `환율·금리` bullets with `·` separators; `그래서 무엇이 중요한가` open by default with an accent border |
+| T11 | improve | [x] 완료 — 상단 모바일 메뉴 `44px` 터치 영역: `지난 마감` 등 링크 `min-h-11` / `min-w-11` (`inline-flex items-center`) |
 
 ## Notes
 
 - `잠정` badge spacing could not be visually verified on finalized data; check it on the next provisional (`잠정`) exposure.
-- Future improvement (reference only, no code change): top nav `지난 마감` is 36px tall.
+- T11: 모바일 상단 메뉴(`지난 마감` 등) 터치 영역은 44×44px 이상. 데스크톱 헤더 높이는 기존 유지.
