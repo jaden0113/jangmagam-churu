@@ -26,6 +26,12 @@
 
 - **시각 에셋 · 최종 결정 원칙:** 썸네일·아이콘·일러스트 등 시각 에셋 제작과 최종 톤앤매너 결정은 위 4개 에이전트의 기본 역할에서 분리해 별도 디자인 툴/에이전트 또는 사용자(프로젝트 소유자)가 담당한다. 에이전트는 확정된 에셋이나 톤앤매너를 임의로 교체·확정하지 않고, 변경이 필요할 때만 시안·대안을 제안해 승인 후 반영한다.
 
+### 실행 주체 경계 (`jangmagam-churu` 전용)
+- **일상 배치 · 정기 가동 (`Railway` 코드):** 장마감 브리핑·재확인·5분 감시 등 정해진 주기의 실행은 AI 에이전트를 거치지 않고 서버 스케줄러(`src/lib/scheduler.ts`)와 파이프라인(`pipeline/*.py`)이 수행한다.
+- **GitHub · 인프라 실행 (`그록봇`):** 코드 수정, PR·CI 검증, Railway 배포, 로그 점검·장애 대응, 수동 읽기 전용 조사를 담당한다. 단, `main` 머지와 Railway 프로덕션 배포는 결과 확인 및 사용자 승인 후 실행한다.
+- **한국 서비스 · 실사용 실행 (`피클`):** 배포된 PWA 실사용 조작·검증, 관리자 화면(`naverUrl`, `postedAt`) 입력, 네이버 블로그 등 한국 로컬 서비스 확인·발행을 담당한다.
+- **경계 원칙:** 정기 배치 작업을 AI 수동 호출로 대체하지 않으며, 각 실행 주체는 자신의 영역 밖 작업(예: 피클의 코드 수정, 그록봇의 한국 로컬 서비스 조작)을 임의로 수행하지 않는다.
+
 ## 3. 결정론적 자동화 분리
 - 린트, 타입 체크, 단위 테스트, 빌드, 패키징 등 결과가 결정론적인 반복 작업은 AI 추론 대신 **GitHub Actions(CI)**로 실행한다.
 - 에이전트는 CI 로그와 실패 원인만 확인해 최소 범위로 수정한다.
@@ -50,7 +56,7 @@
 
 ## Repo-specific notes
 
-# Agent notes — 장마감 츄르 (jangmagam-churu)
+## Agent notes — 장마감 츄르 (jangmagam-churu)
 
 This file is for coding agents working from the public repo alone. Do not put secrets, live URLs, passwords, or tokens here. Runtime data (`data/`, holdings, push subscriptions) is not in this repository.
 
