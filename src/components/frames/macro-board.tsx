@@ -284,6 +284,7 @@ export function MacroStrip({ initial, serverMs }: { initial: MacroData | null; s
           <div className="min-w-0">
             <p className="truncate text-[0.8125rem] font-semibold">
               <span className="mr-1.5 text-[10.5px] font-medium text-gold">다음</span>
+              {" "}
               {next.name}
             </p>
             <p className="text-[11px] tabular-nums text-muted-foreground">한국시간 {kstLabel(next.releaseMs)}</p>
@@ -294,6 +295,7 @@ export function MacroStrip({ initial, serverMs }: { initial: MacroData | null; s
       {last && now - last.releaseMs < 36 * 3600_000 ? (
         <p className={`${next ? "mt-1.5 border-t border-border/60 pt-1.5" : ""} text-[11px] leading-4 text-muted-foreground`}>
           <span className="mr-1.5 font-medium text-gold">직전</span>
+          {" "}
           {last.name}
           {lastMetric ? (
             <>

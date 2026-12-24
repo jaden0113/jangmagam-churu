@@ -22,7 +22,17 @@ export type TradeRow = {
   realizedPnl: number | null;
 };
 
-export function AddTradeButton({ prefillSymbol, held }: { prefillSymbol?: string; held: { symbol: string; name: string }[] }) {
+export function AddTradeButton({
+  prefillSymbol,
+  held,
+  label = "기록",
+  className = "flex h-10 items-center gap-1 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground",
+}: {
+  prefillSymbol?: string;
+  held: { symbol: string; name: string }[];
+  label?: string;
+  className?: string;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(Boolean(prefillSymbol));
   const [pending, setPending] = useState(false);
@@ -55,12 +65,8 @@ export function AddTradeButton({ prefillSymbol, held }: { prefillSymbol?: string
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="flex h-10 items-center gap-1 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground"
-      >
-        <Plus className="size-4" /> 기록
+      <button type="button" onClick={() => setOpen(true)} className={className}>
+        <Plus className="size-4" /> {label}
       </button>
       <Sheet open={open} onClose={() => setOpen(false)} title="매매 기록 남기기">
         <form onSubmit={submit} className="space-y-4">
