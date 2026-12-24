@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ChartColumnIncreasing, Home, Wallet } from "lucide-react";
 import { ChurIcon } from "./chur-icon";
+import { NavPending } from "@/components/nav-pending";
 
 // 하단 탭은 4개(홈 / 츄르 / 미국장 / 내 자산). 츄르 안에서 과거·현재·미래는 위쪽 세그먼트 탭(FrameTabs)으로 오간다.
 // 츄르는 /now(현재)가 기본이며, 세 시점 화면과 /chur(바로가기)에서 활성으로 보인다.
@@ -96,7 +97,10 @@ export function BottomNav() {
                     <Icon className="size-6" strokeWidth={active ? 2.4 : 1.8} aria-hidden />
                   </span>
                 )}
-                <span className={active ? "font-semibold" : ""}>{label(tab.label)}</span>
+                <span className={`inline-flex items-center gap-1 ${active ? "font-semibold" : ""}`}>
+                  {label(tab.label)}
+                  <NavPending />
+                </span>
               </Link>
             </li>
           );

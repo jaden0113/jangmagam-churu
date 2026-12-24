@@ -164,7 +164,7 @@ assert.equal(releaseNotices([ev(dawn, "upcoming", "FOMC")], dawn - 20 * 60_000, 
 console.log("push rules ok");
 
 // ── 신호 채점 ────────────────────────────────────────────────────────────────
-import { scoreOne, shouldLog, summarize } from "../src/lib/signals/score.ts";
+import { hitRuleText, scoreOne, shouldLog, summarize } from "../src/lib/signals/score.ts";
 import type { SignalRecord } from "../src/lib/signals/score.ts";
 
 const bars = [
@@ -182,6 +182,9 @@ assert.equal(scoreOne(rec("buy"), bars, 20, today), null, "미래 막대는 채�
 // 아직 마감되지 않은 오늘 막대로는 채점하지 않는다
 assert.equal(scoreOne(rec("buy", "2026-11-30", 99), bars, 1, "2026-11-30"), null);
 assert.equal(scoreOne(rec("watch", "2026-11-23", 101), bars, 1, today)?.hit, true); // |+0.99%| ≤ 2×√1
+assert.equal(hitRuleText("buy", 2, 1), "기준가보다 오르면 적중");
+assert.equal(hitRuleText("watch", 2, 1), "±2.0% 이내면 적중");
+assert.equal(hitRuleText("watch", 2, 5), "±4.5% 이내면 적중");
 const acc = summarize([rec("buy"), rec("sell")], () => bars, () => today);
 assert.equal(acc.total, 2);
 assert.equal(acc.cells.buy[1].n, 1);
@@ -585,7 +588,7 @@ import { firstInsightSentence, moodFromKospi, sparkCloses, splitBrief, splitSumm
 console.log("v17 home ok");
 
 // ── v19: 미국장 주도섹터 ──
-import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, kstStamp, legendText, sectorColor, splitColumns, usSessionForKstRun, FALLBACK_SECTOR, SECTOR_COLORS } from "../src/lib/us-sectors/format.ts";
+import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsdBig, fmtUsPct, isEtfOrLeverage, kstStamp, legendText, sectorColor, splitColumns, usSessionForKstRun, FALLBACK_SECTOR, SECTOR_COLORS } from "../src/lib/us-sectors/format.ts";
 {
   // 원화 억·조
   assert.equal(fmtKrwBig(1_226e8), "1,226억");
@@ -599,9 +602,16 @@ import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, kstStamp, leg
   assert.equal(fmtUsPct(0.01), "0.0%");
   assert.equal(fmtUsPct(2.345, 2), "+2.35%");
   assert.equal(fmtUsd(93.84), "$93.84");
-  assert.equal(fmtUsd(326.5), "$326.5");
-  assert.equal(fmtUsd(4), "$4");
+  assert.equal(fmtUsd(326.5), "$326.50");
+  assert.equal(fmtUsd(4), "$4.00");
+  assert.equal(fmtUsd(85.2), "$85.20");
   assert.equal(fmtUsd(0.5123), "$0.5123");
+  assert.equal(fmtUsdBig(12.3e9), "$12.3B");
+  assert.equal(fmtUsdBig(50e6), "$50.0M");
+  assert.equal(isEtfOrLeverage({ isEtf: true, symbol: "SOXS", name: "반도체 숏3배" }), true);
+  assert.equal(isEtfOrLeverage({ isEtf: false, symbol: "AAPL", name: "애플" }), false);
+  assert.equal(isEtfOrLeverage({ symbol: "SOXS", name: "반도체 숏3배" }), true);
+  assert.equal(isEtfOrLeverage({ symbol: "NVDA", name: "엔비디아" }), false);
   // 기준 시각(KST)
   assert.equal(kstStamp("2026-12-12T06:00:00+09:00"), "12/12 06:00");
   assert.equal(kstStamp("2026-07-10T20:00:00Z"), "07/11 05:00");

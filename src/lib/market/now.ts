@@ -134,22 +134,39 @@ function volFor(symbol: string, rows: VolRow[]): CardVol | null {
   };
 }
 
+async function fetchSeriesMap(symbols: string[]) {
+  const settled = await Promise.allSettled(symbols.map(async (s) => [s, await getSeries(s)] as const));
+  const map = new Map<string, Series | null>();
+  settled.forEach((result, i) => {
+    map.set(symbols[i], result.status === "fulfilled" ? result.value[1] : null);
+  });
+  return map;
+}
+
 /** `personal`을 주면 요청 쿠키를 보지 않고 그 값을 쓴다(서버 안의 알림·신호 기록 작업용). */
 export async function loadNow(opts?: { personal?: boolean }): Promise<NowPayload> {
   const now = new Date();
   const sessions = { kr: krSession(now), us: usSession(now) };
-  const authed = opts?.personal ?? (await isAuthed());
+  // 로그인 확인·미래 자료·기본 시세는 서로 기다릴 필요가 없어 같이 받는다.
+  const bootstrapSymbols = [...new Set([...TILES.map((t) => t.symbol), ...CORE])];
+  const [authed, future, seriesMap] = await Promise.all([
+    opts?.personal !== undefined ? Promise.resolve(opts.personal) : isAuthed(),
+    readFuture().catch(() => null),
+    fetchSeriesMap(bootstrapSymbols),
+  ]);
   const personal = authed ? await loadWatchOnly() : null;
 
   const heldMap = new Map(personal?.holdings.map((h) => [h.symbol.toUpperCase(), h]) ?? []);
   const watchMap = new Map(personal?.watchlist.map((w) => [w.symbol.toUpperCase(), w]) ?? []);
   const stockSymbols = [...new Set([...CORE, ...heldMap.keys(), ...watchMap.keys()])];
   const symbols = [...new Set([...TILES.map((t) => t.symbol), ...stockSymbols])];
-  const future = await readFuture().catch(() => null);
   const volRows = future?.volatility ?? [];
 
-  const fetched = await Promise.all(symbols.map(async (s) => [s, await getSeries(s).catch(() => null)] as const));
-  const seriesMap = new Map(fetched);
+  const extra = symbols.filter((s) => !seriesMap.has(s));
+  if (extra.length) {
+    const extraMap = await fetchSeriesMap(extra);
+    for (const [symbol, series] of extraMap) seriesMap.set(symbol, series);
+  }
   const missing = symbols.filter((s) => !seriesMap.get(s));
 
   const indicatorOf = (symbol: string): Indicators | null => {

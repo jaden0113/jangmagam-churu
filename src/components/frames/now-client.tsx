@@ -6,7 +6,7 @@ import { BellRing, RefreshCw } from "lucide-react";
 import type { Alert, Card, NowPayload, Tile } from "@/lib/market/now";
 import { RULES } from "@/lib/market/strategy";
 import { fmtNum, fmtPrice, fmtSignedMoney } from "@/lib/format";
-import { Disclaimer, Move, Pill, SectionTitle } from "./ui";
+import { Move, Pill, SectionTitle } from "./ui";
 import { Spark } from "./spark";
 import { publishUsdKrw, useUsdKrw } from "@/lib/fx-store";
 import { signed } from "./insight-ui";
@@ -163,7 +163,6 @@ export function NowClient({ initial }: { initial: NowPayload }) {
       </div>
 
       <SectionTitle hint={`${data.cards.length}종목`}>오늘의 매매 전략</SectionTitle>
-      <Disclaimer text="아래 전략은 이동평균·RSI·볼린저·피벗·ATR 규칙을 기계적으로 적용한 결과입니다. 뉴스·실적·수급은 반영하지 않습니다." compact />
       {!data.personal ? (
         <p className="mt-2 rounded-xl border border-border bg-card px-3.5 py-3 text-sm leading-6 text-muted-foreground">
           삼성전자·SK하이닉스만 보이고 있어요. 내 보유·관심 종목의 평균단가 손익과 목표가 알림은{" "}

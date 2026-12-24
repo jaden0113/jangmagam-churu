@@ -3,7 +3,7 @@ import { AccuracyTable, ScoringRules } from "@/components/me/signal-accuracy";
 import { PageHead } from "@/components/me/page-head";
 import { fmtPrice } from "@/lib/format";
 import { getAccuracy } from "@/lib/signals/store";
-import { HORIZONS } from "@/lib/signals/score";
+import { HORIZONS, hitRuleText } from "@/lib/signals/score";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "전략 신호 적중률", robots: { index: false, follow: false } };
@@ -46,8 +46,9 @@ export default async function SignalsPage() {
                   {HORIZONS.map((h) => {
                     const o = outcomes[h];
                     return (
-                      <span key={h} className={`rounded-full border px-2.5 py-0.5 text-[11px] tabular-nums ${o ? (o.hit ? "border-gold/50 text-gold" : "border-border text-muted-foreground") : "border-dashed border-border text-muted-foreground/60"}`}>
+                      <span key={h} className={`rounded-xl border px-2.5 py-1 text-[11px] tabular-nums ${o ? (o.hit ? "border-gold/50 text-gold" : "border-border text-muted-foreground") : "border-dashed border-border text-muted-foreground/60"}`}>
                         {h}일 {o ? `${o.ret > 0 ? "+" : ""}${o.ret.toFixed(1)}% ${o.hit ? "적중" : "빗나감"}` : "대기"}
+                        {o ? <span className="mt-0.5 block text-[10px] font-normal leading-3 opacity-80">{hitRuleText(rec.act, rec.atrPct, h)}</span> : null}
                       </span>
                     );
                   })}
