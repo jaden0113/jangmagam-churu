@@ -66,12 +66,30 @@ export function fmtUsPct(value: number, digits = 1) {
   return `${sign}${fixed}%`;
 }
 
-/** 현재가($): 1달러 미만은 소수 4자리, 그 밖에는 2자리(끝의 0은 지움). */
+/** 현재가($): 1달러 미만은 소수 4자리, 그 밖에는 항상 소수 2자리. */
 export function fmtUsd(value: number) {
   if (!Number.isFinite(value)) return "-";
-  const digits = value < 1 ? 4 : 2;
-  const text = value.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: digits });
-  return `$${text}`;
+  if (value < 1) {
+    return `$${value.toLocaleString("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`;
+  }
+  return `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** 달러 거래대금: 10억 이상은 $12.3B, 그 아래는 $50.0M. */
+export function fmtUsdBig(value: number | null | undefined) {
+  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) return "-";
+  if (value >= 1e9) return `$${(value / 1e9).toFixed(1)}B`;
+  if (value >= 1e6) return `$${(value / 1e6).toFixed(1)}M`;
+  return `$${Math.round(value).toLocaleString("en-US")}`;
+}
+
+const ETF_TICKERS = new Set(["SOXL", "SOXS", "TQQQ", "SQQQ", "SPXL", "SPXS", "UPRO", "SPXU", "QLD", "PSQ", "SSO", "SDS", "SH", "TNA", "TZA"]);
+const ETF_NAME = /ETF|레버리지|인버스|2배|3배|숏|Bull|Bear|Ultra|Daily/i;
+
+/** JSON isEtf 가 있으면 그 값을 쓰고, 없으면 이름·티커 패턴으로 ETF·레버리지를 가린다. */
+export function isEtfOrLeverage(row: { isEtf?: boolean; symbol: string; name: string; nameEn?: string }) {
+  if (typeof row.isEtf === "boolean") return row.isEtf;
+  return ETF_TICKERS.has(row.symbol.toUpperCase()) || ETF_NAME.test(row.name) || ETF_NAME.test(row.nameEn ?? "");
 }
 
 /** "MM/DD HH:MM" (KST). ISO 문자열의 시각을 서울 시간으로 바꿔 적는다. */

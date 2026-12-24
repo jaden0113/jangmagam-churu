@@ -1,6 +1,8 @@
-import type { CSSProperties } from "react";
+"use client";
+
+import { useState, type CSSProperties } from "react";
 import type { UsSectorCount, UsSectorEtfRow, UsSectorsData, UsStockRow } from "@/lib/us-sectors/types";
-import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsPct, intradayNote, kstStamp, legendText, sectorColor, splitColumns } from "@/lib/us-sectors/format";
+import { countSectors, divergingBars, fmtKrwBig, fmtUsd, fmtUsdBig, fmtUsPct, intradayNote, isEtfOrLeverage, kstStamp, legendText, sectorColor, splitColumns } from "@/lib/us-sectors/format";
 import { tone } from "@/lib/format";
 
 const MISSING = "데이터 없음";
@@ -59,6 +61,10 @@ function Empty() {
   return <p className="py-6 text-center text-sm text-muted-foreground">{MISSING}</p>;
 }
 
+function turnoverText(row: UsStockRow) {
+  return row.valueKrw !== null && row.valueKrw !== undefined ? fmtKrwBig(row.valueKrw) : fmtUsdBig(row.valueUsd);
+}
+
 function ValueCell({ row }: { row: UsStockRow }) {
   return (
     <li className="flex items-start gap-1 py-2" data-symbol={row.symbol}>
@@ -72,8 +78,11 @@ function ValueCell({ row }: { row: UsStockRow }) {
           </div>
           <span className={`shrink-0 text-[12.5px] font-semibold tabular-nums ${tone(row.changePct)}`}>{fmtUsPct(row.changePct)}</span>
         </div>
-        <p className="mt-0.5 break-keep text-[10.5px] leading-4 text-muted-foreground">
-          {row.symbol} · {row.sector}
+        <p className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-1 break-keep text-[10.5px] leading-4 text-muted-foreground">
+          <span className="min-w-0">
+            {row.symbol} · {row.sector}
+          </span>
+          <span className="shrink-0 font-semibold tabular-nums text-foreground">{turnoverText(row)}</span>
         </p>
       </div>
     </li>
@@ -144,6 +153,11 @@ function SectorEtfRows({ items }: { items: UsSectorEtfRow[] }) {
 }
 
 export function UsSectorsView({ data }: { data: UsSectorsData | null }) {
+  const [hideEtf, setHideEtf] = useState(false);
+  const valueAll = data?.valueTop?.items ?? [];
+  const gainerAll = data?.gainers?.items ?? [];
+  const valueItems = hideEtf ? valueAll.filter((row) => !isEtfOrLeverage(row)) : valueAll;
+  const gainerItems = hideEtf ? gainerAll.filter((row) => !isEtfOrLeverage(row)) : gainerAll;
   if (!data) {
     return (
       <section className="mt-4 rounded-2xl border border-border bg-card px-4 py-8 text-center">
@@ -152,12 +166,11 @@ export function UsSectorsView({ data }: { data: UsSectorsData | null }) {
       </section>
     );
   }
-  const valueItems = data.valueTop?.items ?? [];
-  const gainerItems = data.gainers?.items ?? [];
   const etfItems = data.sectorEtfs?.items ?? [];
   const valueCounts = countSectors(valueItems);
   const gainerCounts = countSectors(gainerItems);
   const [left, right] = splitColumns(valueItems);
+  const missingFlag = [...valueAll, ...gainerAll].some((row) => typeof row.isEtf !== "boolean");
   const status = data.kind === "intraday" ? "장중" : data.status || "미국장 마감";
   const fx = data.fx;
   const intradayNoteText = intradayNote(data);
@@ -175,9 +188,25 @@ export function UsSectorsView({ data }: { data: UsSectorsData | null }) {
         </p>
       ) : null}
 
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          aria-pressed={hideEtf}
+          onClick={() => setHideEtf((v) => !v)}
+          className={`min-h-11 rounded-full border px-3.5 text-sm ${hideEtf ? "border-gold bg-gold/15 font-semibold text-gold" : "border-border text-muted-foreground"}`}
+        >
+          ETF·레버리지 제외
+        </button>
+        <p className="text-[11px] leading-4 text-muted-foreground">
+          {missingFlag ? "이름·티커 패턴으로 ETF·레버리지를 가립니다. " : "저장된 ETF·레버리지 구분으로 가립니다. "}
+          거래대금 {valueAll.length}개 중 {valueItems.length}개 표시 · 등락률 {gainerAll.length}개 중 {gainerItems.length}개 표시
+        </p>
+      </div>
+
       <section className="mt-3 scroll-mt-4 rounded-2xl border border-border bg-card px-1.5 py-3.5" aria-labelledby="us-value">
         <div className="px-1">
           <BlockHead id="us-value" title="거래대금 상위 Top 20" basis={data.valueTop?.basis || "거래대금 기준"} />
+          <p className="mt-1 text-right text-[11px] leading-4 text-muted-foreground">거래대금</p>
           <SectorBar counts={valueCounts} total={valueItems.length} />
         </div>
         {valueItems.length ? (

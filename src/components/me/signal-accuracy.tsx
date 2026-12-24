@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ChevronRight, Target } from "lucide-react";
-import { HORIZONS, SCORING_RULES, type Accuracy, type SignalAct } from "@/lib/signals/score";
+import { ACT_HINT, HORIZONS, SCORING_RULES, type Accuracy, type SignalAct } from "@/lib/signals/score";
 
 const ROWS: { act: SignalAct; label: string }[] = [
   { act: "buy", label: "분할매수 후보" },
@@ -32,10 +32,11 @@ export function AccuracyTable({ acc }: { acc: Accuracy }) {
       <table className="w-full text-sm tabular-nums">
         <thead>
           <tr className="text-left text-[11px] text-muted-foreground">
-            <th className="py-1.5 pr-2 font-normal">신호</th>
+            <th className="py-1.5 pr-2 font-normal">신호 · 적중 조건</th>
             {HORIZONS.map((h) => (
-              <th key={h} className="py-1.5 pr-2 text-right font-normal">
+              <th key={h} className="whitespace-nowrap py-1.5 pr-2 text-right font-normal">
                 {h}일 뒤
+                <span className="mt-0.5 block text-[10px] font-normal leading-3">거래일</span>
               </th>
             ))}
           </tr>
@@ -43,7 +44,10 @@ export function AccuracyTable({ acc }: { acc: Accuracy }) {
         <tbody>
           {ROWS.map((r) => (
             <tr key={r.act} className="border-t border-border/70">
-              <td className="py-2 pr-2">{r.label}</td>
+              <td className="py-2 pr-2">
+                {r.label}
+                <span className="mt-0.5 block break-keep text-[10.5px] font-normal leading-4 text-muted-foreground">{ACT_HINT[r.act]}</span>
+              </td>
               {HORIZONS.map((h) => (
                 <td key={h} className="py-2 pr-2 text-right">
                   <Rate n={acc.cells[r.act][h].n} rate={acc.cells[r.act][h].rate} />
