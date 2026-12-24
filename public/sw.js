@@ -6,7 +6,7 @@
  * - POST/PATCH/DELETE 와 다른 사이트 요청은 건드리지 않음
  * 캐시 이름의 버전을 올리면 옛 캐시는 새 워커가 켜질 때 지워집니다.
  */
-const VERSION = "v21";
+const VERSION = "v22";
 const STATIC_CACHE = `magam-static-${VERSION}`;
 const PAGE_CACHE = `magam-pages-${VERSION}`;
 const MEDIA_CACHE = `magam-media-${VERSION}`;
@@ -107,6 +107,7 @@ self.addEventListener("fetch", (event) => {
   const path = url.pathname;
 
   if (path === "/sw.js" || path.startsWith("/api/cron") || path.startsWith("/api/admin")) return;
+  if (path === "/admin" || path.startsWith("/admin/")) return;
 
   if (path.startsWith("/_next/static/") || path.startsWith("/icons/")) {
     event.respondWith(cacheFirst(request, STATIC_CACHE));

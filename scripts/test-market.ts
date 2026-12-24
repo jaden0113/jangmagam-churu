@@ -959,3 +959,28 @@ console.log("v19.2 qa macd label / home wide tile ok");
   assert.ok(/const result = await runPipeline\(date\);[\s\S]*?const second = result\.ok \? await runVerifyClose\(date\)/.test(scheduler), "재생성 뒤 다시 대조한다");
 }
 console.log("v19.2 rev3 naver basis ok");
+
+// ── /now 수급 배지 부호 · 인사이트 오류 문구 ──
+import { foreignInstitutionAlign, publicInsightErrors, sanitizeInsightError } from "../src/lib/insights/format.ts";
+{
+  assert.equal(foreignInstitutionAlign(1200, 3400), "같은 방향");
+  assert.equal(foreignInstitutionAlign(-4074, -15424), "같은 방향");
+  assert.equal(foreignInstitutionAlign(-4074, 15424), "엇갈림");
+  assert.equal(foreignInstitutionAlign(4074, -15424), "엇갈림");
+  assert.equal(foreignInstitutionAlign(0, 15424), "혼조");
+  assert.equal(foreignInstitutionAlign(-4074, 0), "혼조");
+  assert.equal(foreignInstitutionAlign(null, 100), "혼조");
+  assert.equal(foreignInstitutionAlign(100, undefined), "혼조");
+  assert.equal(foreignInstitutionAlign(Number.NaN, 1), "혼조");
+  assert.equal(sanitizeInsightError("네이버 마켓인덱스 CLcv1(HTTPError)"), "일부 유가 데이터 지연");
+  assert.equal(sanitizeInsightError("CL=F(HTTPError)"), "일부 유가 데이터 지연");
+  assert.equal(sanitizeInsightError("^GSPC(HTTPError)"), "일부 해외 지표 지연");
+  assert.equal(sanitizeInsightError("알 수 없는 출처(Timeout)"), "일부 해외 지표 지연");
+  assert.ok(!sanitizeInsightError("네이버 마켓인덱스 CLcv1(HTTPError)").includes("CLcv1"));
+  assert.ok(!sanitizeInsightError("네이버 마켓인덱스 CLcv1(HTTPError)").includes("HTTPError"));
+  assert.deepEqual(publicInsightErrors(["네이버 마켓인덱스 CLcv1(HTTPError)", "CL=F(Timeout)", "^GSPC(HTTPError)"]), [
+    "일부 유가 데이터 지연",
+    "일부 해외 지표 지연",
+  ]);
+}
+console.log("now flow badge and error sanitize ok");
