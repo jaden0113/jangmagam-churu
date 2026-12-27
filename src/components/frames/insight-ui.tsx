@@ -35,8 +35,8 @@ export function Fold({ title, value, chip, children, defaultOpen = false, accent
 export function Unavailable({ children }: { children: ReactNode }) {
   return (
     <p className="rounded-lg border border-dashed border-border bg-muted/40 px-2.5 py-1.5 text-xs leading-5 text-muted-foreground">
-      <span className="mr-1.5 font-semibold text-foreground/80">확인 불가</span>
-      {children}
+      <span className="font-semibold text-foreground/80">확인 불가</span>
+      {children ? <> · {children}</> : null}
     </p>
   );
 }

@@ -186,6 +186,49 @@ export const fmtEok = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.
 export const fmtShares = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("ko-KR")}주`;
 export const mmdd = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
 
+export type FlowAlignLabel = "같은 방향" | "엇갈림" | "혼조";
+
+/** 외국인·기관 순매수 배지. 둘 다 플러스이거나 둘 다 마이너스일 때만 같은 방향. 0·결측은 혼조. */
+export function foreignInstitutionAlign(
+  foreign: number | null | undefined,
+  institution: number | null | undefined,
+): FlowAlignLabel {
+  if (foreign == null || institution == null || !Number.isFinite(foreign) || !Number.isFinite(institution)) return "혼조";
+  if (foreign === 0 || institution === 0) return "혼조";
+  if ((foreign > 0 && institution > 0) || (foreign < 0 && institution < 0)) return "같은 방향";
+  return "엇갈림";
+}
+
+const OIL_HINT = /CLcv1|LCOcv1|CL=F|BZ=F|유가|WTI|브렌트/i;
+const FX_HINT = /FX_|USDJPY|원\/달러|원\/엔|환율|KRW=X/i;
+const RATE_HINT = /재무부|FRED|DGS|DTB|TNX|US10Y|US2Y|연방기금|금리/i;
+const FLOW_HINT = /수급|지수수급/;
+const KR_HINT = /네이버 일봉|지수일봉|005930|000660/;
+
+/** 인사이트 errors[] 원문(티커·예외명)을 화면용 한국어로 바꾼다. */
+export function sanitizeInsightError(raw: string): string {
+  const s = raw.trim();
+  if (!s) return "일부 해외 지표 지연";
+  if (OIL_HINT.test(s)) return "일부 유가 데이터 지연";
+  if (FX_HINT.test(s)) return "일부 환율 데이터 지연";
+  if (RATE_HINT.test(s)) return "일부 금리 데이터 지연";
+  if (FLOW_HINT.test(s)) return "일부 수급 데이터 지연";
+  if (KR_HINT.test(s)) return "일부 국내 시세 지연";
+  return "일부 해외 지표 지연";
+}
+
+export function publicInsightErrors(errors: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of errors) {
+    const msg = sanitizeInsightError(raw);
+    if (seen.has(msg)) continue;
+    seen.add(msg);
+    out.push(msg);
+  }
+  return out;
+}
+
 const ym = (iso: string) => `${iso.slice(0, 4)}.${iso.slice(5, 7)}`;
 /** '이후 최저' 문구. 자료 시작 이전은 모르므로 '역대 최저'라고 쓰지 않는다. */
 export function lowText(low: LowSince | undefined): string | null {
