@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ageMinutes, fmtEok, fmtShares, mmdd, type InsightsData, type MoveItem } from "@/lib/insights/format";
+import { ageMinutes, fmtEok, fmtShares, foreignInstitutionAlign, mmdd, publicInsightErrors, type InsightsData, type MoveItem } from "@/lib/insights/format";
 import { Move, Pill, SectionTitle } from "./ui";
 import { Fold, Kv, MetricRows, Unavailable, hhmm, nw, signed, srcShort, tone } from "./insight-ui";
 import { FxTrianglePanel, SemisRetrace, WeeklyPanel, fmtKrw } from "./insight-v15";
@@ -199,11 +199,22 @@ function FlowsCard({ d }: { d: InsightsData }) {
       ? "종목별 수급만 확인"
       : "자료 없음";
   const idxLabel = (m: { provisional: boolean; date: string }) => (m.provisional ? `${hhmm(d.generatedAt)} 기준` : `${mmdd(m.date)} 종가`);
+  const flowAlign = k ? foreignInstitutionAlign(k.foreign, k.institution) : null;
   return (
     <Fold
       title={`코스피 외국인·기관 순매수${k ? ` (${mmdd(k.date)}${k.provisional ? " 잠정" : ""})` : ""}`}
       value={value}
-      chip={k?.foreignVsIndividualOpposite ? <Pill tone="gold">외국인↔개인 반대</Pill> : <Pill>{k ? "같은 방향" : "종목 기준"}</Pill>}
+      chip={
+        !k ? (
+          <Pill>종목 기준</Pill>
+        ) : flowAlign === "엇갈림" ? (
+          <Pill tone="gold">엇갈림</Pill>
+        ) : flowAlign === "혼조" ? (
+          <Pill>혼조</Pill>
+        ) : (
+          <Pill>같은 방향</Pill>
+        )
+      }
     >
       {Object.entries(f.market).map(([code, m]) => (
         <div key={code} className="space-y-1.5">
@@ -285,7 +296,7 @@ export function InsightPanels({ initial, serverMs, hideFooter = false }: { initi
         <FlowsCard d={data} />
         <WeeklyPanel d={data} />
       </div>
-      {data.errors.length ? <p className="mt-2 text-[10.5px] leading-4 text-muted-foreground">일부 자료를 받지 못했어요: {data.errors.slice(0, 3).join(", ")}</p> : null}
+      {data.errors.length ? <p className="mt-2 text-[10.5px] leading-4 text-muted-foreground">일부 자료를 받지 못했어요: {publicInsightErrors(data.errors).slice(0, 3).join(", ")}</p> : null}
       {hideFooter && initial ? null : (
         <p className="mt-2 text-[10.5px] leading-4 text-muted-foreground">{NOW_INSIGHTS_NOTE}</p>
       )}

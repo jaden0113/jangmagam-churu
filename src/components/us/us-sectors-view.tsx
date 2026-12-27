@@ -198,7 +198,7 @@ export function UsSectorsView({ data }: { data: UsSectorsData | null }) {
           ETF·레버리지 제외
         </button>
         <p className="text-[11px] leading-4 text-muted-foreground">
-          {missingFlag ? "이름·티커 패턴으로 ETF·레버리지를 가립니다. " : "저장된 ETF·레버리지 구분으로 가립니다. "}
+          {missingFlag ? "이름·티커 패턴으로 ETF·레버리지를 가립니다. " : "ETF 구분과 이름·티커 패턴을 함께 적용합니다. "}
           거래대금 {valueAll.length}개 중 {valueItems.length}개 표시 · 등락률 {gainerAll.length}개 중 {gainerItems.length}개 표시
         </p>
       </div>

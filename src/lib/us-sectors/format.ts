@@ -86,9 +86,9 @@ export function fmtUsdBig(value: number | null | undefined) {
 const ETF_TICKERS = new Set(["SOXL", "SOXS", "TQQQ", "SQQQ", "SPXL", "SPXS", "UPRO", "SPXU", "QLD", "PSQ", "SSO", "SDS", "SH", "TNA", "TZA"]);
 const ETF_NAME = /ETF|레버리지|인버스|2배|3배|숏|Bull|Bear|Ultra|Daily/i;
 
-/** JSON isEtf 가 있으면 그 값을 쓰고, 없으면 이름·티커 패턴으로 ETF·레버리지를 가린다. */
+/** isEtf 가 true 이면 ETF·레버리지. false 이거나 없으면 이름·티커 패턴도 함께 본다. */
 export function isEtfOrLeverage(row: { isEtf?: boolean; symbol: string; name: string; nameEn?: string }) {
-  if (typeof row.isEtf === "boolean") return row.isEtf;
+  if (row.isEtf === true) return true;
   return ETF_TICKERS.has(row.symbol.toUpperCase()) || ETF_NAME.test(row.name) || ETF_NAME.test(row.nameEn ?? "");
 }
 
