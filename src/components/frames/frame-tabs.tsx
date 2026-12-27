@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { NavPending } from "@/components/nav-pending";
 
 const FRAMES = [
   { href: "/past", label: "과거", sub: "마감 분석" },
@@ -29,7 +30,10 @@ export function FrameTabs() {
                   active ? "bg-card text-foreground shadow-sm ring-1 ring-gold/60" : "text-muted-foreground"
                 }`}
               >
-                <span className={`text-[1.0625rem] leading-5 ${active ? "font-bold text-gold" : "font-semibold"}`}>{frame.label}</span>
+                <span className={`inline-flex items-center gap-1 text-[1.0625rem] leading-5 ${active ? "font-bold text-gold" : "font-semibold"}`}>
+                  {frame.label}
+                  <NavPending />
+                </span>
                 <span className="text-[10.5px] leading-4">{frame.sub}</span>
               </Link>
             </li>

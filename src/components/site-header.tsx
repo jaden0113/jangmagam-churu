@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ThemeToggle } from "./theme-toggle";
+import { NavPending } from "./nav-pending";
 
 const LINKS = [
   { href: "/me", label: "홈" },
@@ -21,8 +22,9 @@ export function SiteHeader() {
         </Link>
         <nav aria-label="상단 메뉴" className="hidden min-w-0 items-center gap-1 sm:flex">
           {LINKS.map((link) => (
-            <Link key={link.href} href={link.href} className={linkClass}>
+            <Link key={link.href} href={link.href} className={`${linkClass} inline-flex items-center gap-1`}>
               {link.label}
+              <NavPending />
             </Link>
           ))}
           <ThemeToggle />
@@ -33,8 +35,9 @@ export function SiteHeader() {
       </div>
       <nav aria-label="상단 메뉴(모바일)" className="mx-auto flex max-w-3xl gap-1 overflow-x-auto px-3 pb-1.5 sm:hidden">
         {LINKS.map((link) => (
-          <Link key={link.href} href={link.href} className={linkClass}>
+          <Link key={link.href} href={link.href} className={`${linkClass} gap-1`}>
             {link.label}
+            <NavPending />
           </Link>
         ))}
       </nav>
